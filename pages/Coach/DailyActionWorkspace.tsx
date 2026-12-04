@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sprint, DailyContent } from '../../types';
-import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon } from 'lucide-react';
+import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon, Upload, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
 import LocalLogo from '../../components/LocalLogo';
 import CustomSelect from '../../components/CustomSelect';
 
 import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
 import { normalizeMultiTextDailyContent, sprintService } from '../../services/sprintService';
+import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 
 const extractYouTubeId = (url: string): string | null => {
   if (!url) return null;
@@ -98,12 +100,16 @@ export default function DailyActionWorkspace({
   const stepPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const stepStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const stepButtonsContainerRef = useRef<{ [dayNum: number]: HTMLDivElement | null }>({});
+  const curriculumImportInputRef = useRef<HTMLInputElement>(null);
+  const [isImportingCurriculum, setIsImportingCurriculum] = useState(false);
 
   // Load from database/sprint or fallback to local storage
   useEffect(() => {
     if (sprint) {
       if (sprint.curriculumSource !== undefined) {
-        setAdvancedGeneralInput(sprint.curriculumSource || '');
+        if (sprint.curriculumSource !== advancedGeneralInput) {
+          setAdvancedGeneralInput(sprint.curriculumSource || '');
+        }
       } else {
         const saved = localStorage.getItem(`curriculum_source_${sprint.id || 'temp'}`);
         if (saved) {
@@ -112,7 +118,7 @@ export default function DailyActionWorkspace({
         }
       }
     }
-  }, [sprint?.id]);
+  }, [sprint?.id, sprint?.curriculumSource]);
 
   const handleGeneralInputChange = (val: string) => {
     setAdvancedGeneralInput(val);
@@ -121,6 +127,62 @@ export default function DailyActionWorkspace({
       return { ...prev, curriculumSource: val };
     });
     localStorage.setItem(`curriculum_source_${sprint?.id || 'temp'}`, val);
+  };
+
+  const applyParsedCurriculumText = (rawText: string, source: 'upload' | 'sync') => {
+    const parsed = parseSprintCurriculumText(rawText, selectedDay || 1);
+    const syncedText = parsed.normalizedText || rawText;
+
+    setAdvancedGeneralInput(syncedText);
+    localStorage.setItem(`curriculum_source_${sprint?.id || 'temp'}`, syncedText);
+
+    if (parsed.moves.length === 0) {
+      setSprint(prev => (prev ? { ...prev, curriculumSource: syncedText } : null));
+      toast.error(
+        source === 'upload'
+          ? 'Document text synced, but no Move or Action Step headings were found.'
+          : 'No Move or Action Step structure detected to sync.'
+      );
+      return;
+    }
+
+    setSprint(prev =>
+      prev ? mergeParsedCurriculumIntoSprint(prev, parsed, { syncText: true }) : null
+    );
+
+    setActiveStepIndices(prev => {
+      const next = { ...prev };
+      parsed.moves.forEach(m => {
+        next[m.day] = 0;
+      });
+      return next;
+    });
+    setActiveStepVersionMap({});
+    setSelectedDay(parsed.moves[0].day);
+
+    const moveLabel =
+      parsed.moves.length === 1 ? `Move ${parsed.moves[0].day}` : `${parsed.moves.length} Moves`;
+    const stepCount = parsed.moves.reduce((sum, m) => sum + m.steps.length, 0);
+    toast.success(
+      `Synced ${moveLabel}${stepCount > 0 ? ` (${stepCount} action steps)` : ''} from text.`
+    );
+  };
+
+  const handleImportCurriculumFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsImportingCurriculum(true);
+    try {
+      const extractedText = await extractTextFromDocumentFile(file);
+      applyParsedCurriculumText(extractedText, 'upload');
+    } catch (err: any) {
+      console.error('Curriculum import failed:', err);
+      toast.error(err?.message || 'Could not read this document.');
+    } finally {
+      setIsImportingCurriculum(false);
+    }
   };
 
   const handleTextareaSelect = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
@@ -1177,7 +1239,39 @@ export default function DailyActionWorkspace({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={curriculumImportInputRef}
+                  type="file"
+                  accept=".docx,.doc,.txt,.md,.rtf,.html,.htm"
+                  onChange={handleImportCurriculumFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isImportingCurriculum}
+                  onClick={() => curriculumImportInputRef.current?.click()}
+                  className={`p-1.5 rounded-lg transition-colors flex items-center justify-center cursor-pointer border ${
+                    isImportingCurriculum
+                      ? 'bg-[#0E7850]/10 text-[#0E7850] border-[#0E7850]/20 cursor-wait'
+                      : 'bg-gray-50 hover:bg-emerald-50 text-gray-500 hover:text-[#0E7850] border-gray-200'
+                  }`}
+                  title="Import Move Document (.docx, .doc, .txt, .md, .rtf, .html)"
+                  aria-label="Import Move Document"
+                >
+                  <Upload size={13} className={isImportingCurriculum ? 'animate-pulse' : ''} />
+                </button>
+                {advancedGeneralInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => applyParsedCurriculumText(advancedGeneralInput, 'sync')}
+                    className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 transition-colors flex items-center gap-1 cursor-pointer border border-purple-100 text-[10px] font-black uppercase tracking-wider"
+                    title="Sync formatted Moves & Action Steps from this text"
+                  >
+                    <RefreshCw size={11} />
+                    <span>Sync</span>
+                  </button>
+                )}
                 {advancedGeneralInput && (
                   <button 
                     type="button"
@@ -1275,6 +1369,37 @@ export default function DailyActionWorkspace({
                 key={dayNum}
                 className="w-full flex flex-col space-y-4 h-auto relative text-left"
               >
+                {/* Move's Insight Editor */}
+                <div className="space-y-1.5 pb-4 border-b border-gray-100">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <BookOpen size={12} className="text-[#0E7850]" />
+                      <span className="text-[11px] font-black text-gray-400 uppercase tracking-wider">
+                        Move {dayNum} Insight
+                      </span>
+                    </div>
+                    {selectedText && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateFieldForDay(dayNum, 'lessonText', selectedText);
+                          setLastAssignedField(`insight-${dayNum}`);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-[#0E7850] text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer"
+                      >
+                        + Insight
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    value={dayContent.lessonText || ''}
+                    onChange={(e) => updateFieldForDay(dayNum, 'lessonText', e.target.value)}
+                    rows={3}
+                    className="w-full px-3 py-2 bg-gray-50/70 border border-gray-150 rounded-xl text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#0E7850]/15 focus:border-[#0E7850] outline-none transition-all resize-y placeholder-gray-300"
+                    placeholder={`Move ${dayNum} insight content...`}
+                  />
+                </div>
+
                 {/* Day Header inside Card - Removed Day 1 Day 2 indicators */}
                 <div className="flex items-center justify-between mb-4 pb-2 border-b border-gray-100 shrink-0">
                   <div className="flex items-center gap-2">
@@ -3700,6 +3825,12 @@ export default function DailyActionWorkspace({
 
             {/* Content list */}
             <div className="space-y-4 max-w-xs sm:max-w-sm mx-auto">
+              <div className="flex items-start gap-3">
+                <span className="text-emerald-600 text-sm font-black mt-0.5">•</span>
+                <p className="text-xs font-bold leading-relaxed text-gray-700">
+                  <span className="font-extrabold text-gray-900">Import Document & Sync:</span> Upload a formatted .docx, .doc, or .txt Move file using the upload icon to automatically populate Insight, Action Steps, Footnotes, Input Types, Poll Options, and sync the text here.
+                </p>
+              </div>
               <div className="flex items-start gap-3">
                 <span className="text-emerald-600 text-sm font-black mt-0.5">•</span>
                 <p className="text-xs font-bold leading-relaxed text-gray-700">

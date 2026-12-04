@@ -9,7 +9,7 @@ import { isRegistryIncomplete, isSprintIncomplete } from '../../utils/sprintUtil
 import { useAuth } from '../../contexts/AuthContext';
 import { ALL_CATEGORIES } from '../../services/mockData';
 import { OUTCOME_TAGS } from '../../constants/sprintConstants';
-import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, StickyNote, RotateCcw, Download, FileText, Trophy } from 'lucide-react';
+import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, StickyNote, RotateCcw, Download, Upload, FileText, Trophy } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import SprintCard from '../../components/SprintCard';
@@ -62,6 +62,7 @@ const parseTimeToSeconds = (timeStr?: string | number): number => {
 import { ChangesMadeCarousel } from '../../components/ChangesMadeCarousel';
 import LocalLogo from '../../components/LocalLogo';
 import { generateMovePDF, generateMoveDOC, generateSprintCurriculumPDF, generateSprintCurriculumDOC } from '../../utils/pdfGenerator';
+import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 import { resolveSprintPricingTiers } from '../../utils/pricingTiers';
 import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
 
@@ -472,6 +473,48 @@ const EditSprint: React.FC = () => {
   const kebabMenuRef = useRef<HTMLDivElement>(null);
   const [curriculumDownloadMenuOpen, setCurriculumDownloadMenuOpen] = useState(false);
   const curriculumDownloadMenuRef = useRef<HTMLDivElement>(null);
+  const curriculumImportInputRef = useRef<HTMLInputElement>(null);
+  const [isImportingCurriculum, setIsImportingCurriculum] = useState(false);
+
+  const handleImportCurriculumFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !sprint) return;
+
+    setIsImportingCurriculum(true);
+    try {
+      const extractedText = await extractTextFromDocumentFile(file);
+      const parsed = parseSprintCurriculumText(extractedText, selectedDay || 1);
+
+      if (parsed.moves.length === 0) {
+        toast.error('No Move or Action Step structure found in this document.');
+        return;
+      }
+
+      setSprint((prev) =>
+        prev ? mergeParsedCurriculumIntoSprint(prev, parsed, { syncText: true }) : null
+      );
+      localStorage.setItem(`curriculum_source_${sprint.id || 'temp'}`, parsed.normalizedText);
+
+      setSelectedDay(parsed.moves[0].day);
+      setActiveStepVersionMap({});
+      setSaveStatus('idle');
+
+      const moveLabel =
+        parsed.moves.length === 1
+          ? `Move ${parsed.moves[0].day}`
+          : `${parsed.moves.length} Moves`;
+      const stepCount = parsed.moves.reduce((sum, m) => sum + m.steps.length, 0);
+      toast.success(
+        `Imported ${moveLabel}${stepCount > 0 ? ` (${stepCount} action steps)` : ''} and synced text.`
+      );
+    } catch (err: any) {
+      console.error('Curriculum import failed:', err);
+      toast.error(err?.message || 'Could not import this document.');
+    } finally {
+      setIsImportingCurriculum(false);
+    }
+  };
   
   useEffect(() => {
     const hasSeenSpotlight = localStorage.getItem('vectorise_sprint_spotlight_tour_seen');
@@ -583,7 +626,7 @@ const EditSprint: React.FC = () => {
       'category', 'difficulty', 'overrideOrchestrator', 'price', 'standardPrice', 'completePrice', 'currency', 'pointCost', 
       'pricingType', 'duration', 'protocol', 'outcomeTag', 'checkInReminder', 'checkInReminderDays', 'referralText',
       'isComingSoon', 'launchDate', 'preRegistrationEnabled', 'hasLimitedSlots', 'slotLimit',
-      'approvalStatus', 'published', 'blogBody', 'blogImage', 'igniteBody', 'igniteBgColor', 'igniteDate'
+      'approvalStatus', 'published', 'blogBody', 'blogImage', 'igniteBody', 'igniteBgColor', 'igniteDate', 'curriculumSource'
     ];
 
     topFields.forEach(f => {
@@ -4395,6 +4438,32 @@ const EditSprint: React.FC = () => {
           <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-6 relative">
             <div className="flex items-center justify-between mb-6 px-1">
               <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Curriculum Timeline</h2>
+              <div className="flex items-center gap-1.5">
+                {canEditDirectly && (
+                  <>
+                    <input
+                      ref={curriculumImportInputRef}
+                      type="file"
+                      accept=".docx,.doc,.txt,.md,.rtf,.html,.htm"
+                      onChange={handleImportCurriculumFile}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={isImportingCurriculum}
+                      onClick={() => curriculumImportInputRef.current?.click()}
+                      className={`p-1.5 rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 ${
+                        isImportingCurriculum
+                          ? 'bg-[#0E7850]/10 text-[#0E7850] cursor-wait'
+                          : 'text-gray-400 hover:text-primary hover:bg-gray-50'
+                      }`}
+                      title="Import Move Document (.docx, .doc, .txt, .md, .rtf, .html)"
+                      aria-label="Import Move Document"
+                    >
+                      <Upload className={`w-4 h-4 ${isImportingCurriculum ? 'animate-pulse' : ''}`} />
+                    </button>
+                  </>
+                )}
               <div className="relative" ref={curriculumDownloadMenuRef}>
                 <button
                   type="button"
@@ -4506,6 +4575,7 @@ const EditSprint: React.FC = () => {
                     })()}
                   </div>
                 )}
+              </div>
               </div>
             </div>
             <div className="flex overflow-x-auto gap-3 hide-scrollbar">
