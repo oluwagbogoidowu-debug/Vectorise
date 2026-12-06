@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { MOCK_USERS } from '../../services/mockData';
 import { Participant, Sprint, ParticipantSprint, CoachingComment, UserRole, DailyContent, InteractionUser } from '../../types';
@@ -115,6 +116,7 @@ type ExperienceTypeFilter = 'all' | 'sprint' | 'blog' | 'challenge' | 'ignite';
 
 export const CoachParticipants: React.FC = () => {
     const { user } = useAuth();
+    const navigate = useNavigate();
     const [experienceTypeFilter, setExperienceTypeFilter] = useState<ExperienceTypeFilter>(() => {
         try {
             const saved = localStorage.getItem('coach_default_experience_type');
@@ -1059,27 +1061,52 @@ export const CoachParticipants: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Student Badge */}
-                        <div className="flex items-center gap-3 bg-white p-2.5 px-4 rounded-2xl border border-gray-100 shadow-sm">
-                            <img 
-                                src={viewingSubmission.enrollment.student.profileImageUrl || 'https://picsum.photos/seed/student/100/100'} 
-                                alt="" 
-                                className="w-9 h-9 rounded-full object-cover border border-emerald-100"
-                            />
-                            <div>
-                                <p className="text-xs font-black text-gray-900 leading-tight">
-                                    {viewingSubmission.enrollment.student.name}
-                                </p>
-                                <div className="flex items-center gap-1.5 mt-0.5">
-                                    {((viewingSubmission.enrollment.currentRun && viewingSubmission.enrollment.currentRun > 1) || (viewingSubmission.enrollment.runNumber && viewingSubmission.enrollment.runNumber > 1) || (Array.isArray(viewingSubmission.enrollment.pastRuns) && viewingSubmission.enrollment.pastRuns.length > 0)) && (
-                                        <span className="text-[8px] font-black bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded uppercase tracking-wider border border-purple-100 flex items-center gap-0.5">
-                                            <RotateCcw className="w-2.5 h-2.5" />
-                                            <span>Run {viewingSubmission.enrollment.currentRun || viewingSubmission.enrollment.runNumber || ((viewingSubmission.enrollment.pastRuns?.length || 0) + 1)}</span>
-                                        </span>
-                                    )}
-                                    <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider">
-                                        {Math.min(viewingSubmission.enrollment.completedCount, viewingSubmission.enrollment.sprint.duration || 5)} / {viewingSubmission.enrollment.sprint.duration || 5} Moves Completed
+                        {/* Right Cluster: Launch Sprint View + Student Badge */}
+                        <div className="flex flex-wrap items-center gap-3">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const enroll = viewingSubmission.enrollment;
+                                    navigate(`/participant/sprint/${enroll.id}?day=${viewingSubmission.day}&coachReview=true`, {
+                                        state: {
+                                            coachReview: true,
+                                            enrollment: enroll,
+                                            sprint: enroll.sprint,
+                                            student: enroll.student,
+                                            targetDay: viewingSubmission.day,
+                                            returnToUrl: `/coach/participants?studentId=${encodeURIComponent(enroll.user_id)}&sprintId=${encodeURIComponent(enroll.sprint_id)}&day=${viewingSubmission.day}`,
+                                        },
+                                    });
+                                }}
+                                className="px-4 py-2.5 bg-[#0E7850] hover:bg-[#085C3D] text-white rounded-2xl shadow-sm active:scale-95 transition-all cursor-pointer inline-flex items-center gap-2 text-xs font-black uppercase tracking-wider whitespace-nowrap shrink-0"
+                                title="Open exactly as the participant sees it in Sprint View"
+                            >
+                                <Eye className="w-4 h-4 shrink-0" />
+                                <span>Sprint View</span>
+                            </button>
+
+                            {/* Student Badge */}
+                            <div className="flex items-center gap-3 bg-white p-2.5 px-4 rounded-2xl border border-gray-100 shadow-sm">
+                                <img 
+                                    src={viewingSubmission.enrollment.student.profileImageUrl || 'https://picsum.photos/seed/student/100/100'} 
+                                    alt="" 
+                                    className="w-9 h-9 rounded-full object-cover border border-emerald-100"
+                                />
+                                <div>
+                                    <p className="text-xs font-black text-gray-900 leading-tight">
+                                        {viewingSubmission.enrollment.student.name}
                                     </p>
+                                    <div className="flex items-center gap-1.5 mt-0.5">
+                                        {((viewingSubmission.enrollment.currentRun && viewingSubmission.enrollment.currentRun > 1) || (viewingSubmission.enrollment.runNumber && viewingSubmission.enrollment.runNumber > 1) || (Array.isArray(viewingSubmission.enrollment.pastRuns) && viewingSubmission.enrollment.pastRuns.length > 0)) && (
+                                            <span className="text-[8px] font-black bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded uppercase tracking-wider border border-purple-100 flex items-center gap-0.5">
+                                                <RotateCcw className="w-2.5 h-2.5" />
+                                                <span>Run {viewingSubmission.enrollment.currentRun || viewingSubmission.enrollment.runNumber || ((viewingSubmission.enrollment.pastRuns?.length || 0) + 1)}</span>
+                                            </span>
+                                        )}
+                                        <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider">
+                                            {Math.min(viewingSubmission.enrollment.completedCount, viewingSubmission.enrollment.sprint.duration || 5)} / {viewingSubmission.enrollment.sprint.duration || 5} Moves Completed
+                                        </p>
+                                    </div>
                                 </div>
                             </div>
                         </div>

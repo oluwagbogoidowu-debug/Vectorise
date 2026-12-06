@@ -20,7 +20,7 @@ import { analyticsTracker } from "../../services/analyticsTracker";
 import { sprintAnalyticsService } from "../../services/sprintAnalyticsService";
 import { chatService } from "../../services/chatService";
 import { pushNotificationService } from "../../services/pushNotificationService";
-import { doc, updateDoc } from "firebase/firestore";
+import { doc, updateDoc, onSnapshot } from "firebase/firestore";
 import { toast } from "sonner";
 import { db } from "../../services/firebase";
 import FormattedText from "../../components/FormattedText";
@@ -541,16 +541,19 @@ const CoachingChatModal: React.FC<{
   onClose: () => void;
   sprintId: string;
   participantId: string;
+  currentUserId?: string;
   day: number;
   sprintTitle: string;
-}> = ({ isOpen, onClose, sprintId, participantId, day, sprintTitle }) => {
+}> = ({ isOpen, onClose, sprintId, participantId, currentUserId, day, sprintTitle }) => {
   const [messages, setMessages] = useState<CoachingComment[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const activeSenderId = currentUserId || participantId;
+  const isCoachViewing = Boolean(currentUserId && participantId && currentUserId !== participantId);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && sprintId && participantId) {
       const fetchMessages = async () => {
         const conversation = await chatService.getConversation(
           sprintId,
@@ -563,12 +566,12 @@ const CoachingChatModal: React.FC<{
           sprintId,
           participantId,
           day,
-          participantId,
+          activeSenderId,
         );
       };
       fetchMessages();
     }
-  }, [isOpen, sprintId, participantId, day]);
+  }, [isOpen, sprintId, participantId, activeSenderId, day]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -577,13 +580,13 @@ const CoachingChatModal: React.FC<{
   }, [messages]);
 
   const handleSend = async () => {
-    if (!newMessage.trim() || isSending) return;
+    if (!newMessage.trim() || isSending || !sprintId || !participantId) return;
     setIsSending(true);
     try {
       const msg = await chatService.sendMessage({
         sprintId,
         participantId,
-        authorId: participantId,
+        authorId: activeSenderId,
         content: newMessage.trim(),
         day,
         timestamp: new Date().toISOString(),
@@ -670,12 +673,12 @@ const CoachingChatModal: React.FC<{
                   No messages yet
                 </p>
                 <p className="text-[9px] font-medium text-gray-400 mt-2">
-                  Start the conversation with your coach.
+                  {isCoachViewing ? "Start the conversation with your participant." : "Start the conversation with your coach."}
                 </p>
               </div>
             ) : (
               messages.map((msg, idx) => {
-                const isMe = msg.authorId === participantId;
+                const isMe = msg.authorId === activeSenderId;
                 return (
                   <div
                     key={msg.id || idx}
@@ -932,6 +935,19 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   const navigate = useNavigate();
   const location = useLocation();
 
+  const isCoachRole = Boolean(
+    user?.role === UserRole.COACH ||
+    user?.role === UserRole.ADMIN ||
+    (user as any)?.role === "COACH" ||
+    (user as any)?.role === "ADMIN" ||
+    (user as any)?.role === "coach" ||
+    (user as any)?.role === "admin" ||
+    (user as any)?.isCoach ||
+    (user as any)?.accountType === "coach"
+  );
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const isCoachReviewFlag = Boolean((location.state as any)?.coachReview || searchParams.get("coachReview") === "true");
+
   const [enrollment, setEnrollment] = useState<ParticipantSprint | null>(() => {
     if (isPreview) {
       const stateSprint = location.state?.sprint;
@@ -966,11 +982,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         progress,
       } as any;
     }
+    if (isCoachReviewFlag && (location.state as any)?.enrollment) {
+      return (location.state as any).enrollment;
+    }
     return null;
   });
   const [sprint, setSprint] = useState<Sprint | null>(() => {
-    if (isPreview && location.state?.sprint) {
-      const stateSprint = location.state.sprint;
+    const stateSprint = (location.state as any)?.sprint;
+    if ((isPreview || isCoachReviewFlag) && stateSprint) {
       const approvedDailyContent = (Array.isArray(stateSprint.dailyContent) && stateSprint.dailyContent.length > 0)
         ? stateSprint.dailyContent
         : (Array.isArray(stateSprint.pendingChanges?.dailyContent) ? stateSprint.pendingChanges.dailyContent : []);
@@ -990,6 +1009,18 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
     return null;
   });
+  const [reviewStudent, setReviewStudent] = useState<Participant | null>(() => (location.state as any)?.student || null);
+  const isCoachReview = useMemo(() => {
+    if (isPreview) return false;
+    if (isCoachReviewFlag) return true;
+    if (enrollment && user && enrollment.user_id && enrollment.user_id !== user.id && isCoachRole) {
+      return true;
+    }
+    return false;
+  }, [isPreview, isCoachReviewFlag, enrollment, user, isCoachRole]);
+  const participantSubject = useMemo(() => {
+    return isCoachReview ? (reviewStudent || user) : user;
+  }, [isCoachReview, reviewStudent, user]);
   const [viewingDay, setViewingDay] = useState<number>(() => {
     const params = new URLSearchParams(location.search);
     const dayParam = params.get("day");
@@ -1043,7 +1074,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
   // Track if any other sprint is currently active for this user
   useEffect(() => {
-    if (!user) {
+    if (!user || isCoachReview) {
       setActiveOtherSprint(null);
       return;
     }
@@ -1100,7 +1131,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     prereqConfig: MetadataInterventionStepConfig,
     value: string
   ) => {
-    if (!value || !value.trim() || !user) return;
+    if (!value || !value.trim() || !user || isCoachReview) return;
     setIsSavingPrereq(true);
     try {
       const fKey = prereqConfig.fieldKey;
@@ -1543,11 +1574,11 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const hasDayParam = Boolean(params.get("day") || location.state?.targetDay);
-    if (sprintMode === "guided" && enrollment?.progress && !hasDayParam && !isPreview) {
+    if (sprintMode === "guided" && enrollment?.progress && !hasDayParam && !isPreview && !isCoachReview) {
       const firstIncomplete = enrollment.progress.find((p) => !p.completed)?.day || 1;
       setViewingDay(firstIncomplete);
     }
-  }, [sprintMode, enrollment?.progress, isPreview, location.search, location.state]);
+  }, [sprintMode, enrollment?.progress, isPreview, isCoachReview, location.search, location.state]);
 
   // Close kebab menu when clicking outside
   useEffect(() => {
@@ -1928,8 +1959,6 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   const [isAiResearchOpen, setIsAiResearchOpen] = useState(false);
   const [aiResearchStepIndex, setAiResearchStepIndex] = useState(0);
   const [isAiResearchLoading, setIsAiResearchLoading] = useState(false);
-
-  const isCoachRole = Boolean(user?.role === UserRole.COACH || (user as any)?.role === 'COACH' || (user as any)?.role === 'coach' || (user as any)?.isCoach || (user as any)?.accountType === 'coach');
   const isCoachConnected = Boolean(
     sprint?.coachId || 
     (sprint as any)?.coach_id || 
@@ -2066,6 +2095,19 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
     }
     return parseInt(String(timeStr), 10) || 0;
+  };
+
+  const handleExitCoachReview = () => {
+    const returnToUrl = (location.state as any)?.returnToUrl;
+    if (returnToUrl) {
+      navigate(returnToUrl);
+      return;
+    }
+    if (enrollment?.user_id && enrollment?.sprint_id) {
+      navigate(`/coach/participants?studentId=${encodeURIComponent(enrollment.user_id)}&sprintId=${encodeURIComponent(enrollment.sprint_id)}&day=${viewingDay}`);
+      return;
+    }
+    navigate('/coach/participants');
   };
 
   const handleExitPreview = () => {
@@ -2321,7 +2363,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 };
 
   const saveParticipantInputImmediately = async (inputsToSave: string[]) => {
-    if (!enrollment || !inputsToSave) return;
+    if (!enrollment || !inputsToSave || isCoachReview) return;
     if (!isPreview && dayProgress?.completed) return;
     const sanitizedInputs = cleanAllStepAnswersForStorage(inputsToSave, dayContent);
     const currentInputsStr = JSON.stringify(sanitizedInputs);
@@ -3220,71 +3262,107 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
     if (!enrollmentId) return;
     let unsubSprint: (() => void) | undefined;
-    const unsubscribe = sprintService.subscribeToEnrollment(
-      enrollmentId,
-      async (data) => {
-        if (data) {
-          setEnrollment(data);
-          if (data.soundDisabled !== undefined) {
-            setSoundEnabled(!data.soundDisabled);
-          }
-          if (data.notificationsDisabled !== undefined) {
-            setNotificationsEnabled(!data.notificationsDisabled);
-          }
-          if (!unsubSprint) {
-            unsubSprint = sprintService.subscribeToSprint(data.sprint_id, (found) => {
-              if (found) {
-                const approvedDailyContent = (Array.isArray(found.dailyContent) && found.dailyContent.length > 0)
-                  ? found.dailyContent
-                  : (Array.isArray(found.pendingChanges?.dailyContent) ? found.pendingChanges.dailyContent : []);
+    let deepLinkApplied = false;
 
-                const processed = {
-                  ...found,
-                  dailyContent: approvedDailyContent.map((c: any) => ({
-                    ...c,
-                    taskPrompts: (c as any).taskPrompts || [c.taskPrompt || '']
-                  })),
-                  duration: found.duration || found.pendingChanges?.duration || 0,
-                  outcomes: Array.isArray(found.outcomes) && found.outcomes.length > 0 ? found.outcomes : (Array.isArray(found.pendingChanges?.outcomes) ? found.pendingChanges.outcomes : []),
-                  forWho: Array.isArray(found.forWho) && found.forWho.length > 0 ? found.forWho : (Array.isArray(found.pendingChanges?.forWho) ? found.pendingChanges.forWho : []),
-                  notForWho: Array.isArray(found.notForWho) && found.notForWho.length > 0 ? found.notForWho : (Array.isArray(found.pendingChanges?.notForWho) ? found.pendingChanges.notForWho : []),
-                  methodSnapshot: Array.isArray(found.methodSnapshot) && found.methodSnapshot.length > 0 ? found.methodSnapshot : (Array.isArray(found.pendingChanges?.methodSnapshot) ? found.pendingChanges.methodSnapshot : []),
-                  dynamicSections: Array.isArray(found.dynamicSections) && found.dynamicSections.length > 0 ? found.dynamicSections : (Array.isArray(found.pendingChanges?.dynamicSections) ? found.pendingChanges.dynamicSections : [])
-                };
-                setSprint(processed);
-              }
-            });
+    const handleLoadedEnrollment = (data: ParticipantSprint) => {
+      setEnrollment(data);
+      if (data.soundDisabled !== undefined) {
+        setSoundEnabled(!data.soundDisabled);
+      }
+      if (data.notificationsDisabled !== undefined) {
+        setNotificationsEnabled(!data.notificationsDisabled);
+      }
+      if (!unsubSprint) {
+        unsubSprint = sprintService.subscribeToSprint(data.sprint_id, (found) => {
+          if (found) {
+            const approvedDailyContent = (Array.isArray(found.dailyContent) && found.dailyContent.length > 0)
+              ? found.dailyContent
+              : (Array.isArray(found.pendingChanges?.dailyContent) ? found.pendingChanges.dailyContent : []);
 
-            // Handle deep linking from query params
-            const params = new URLSearchParams(location.search);
-            const dayParam = params.get("day");
-            const openChatParam = params.get("openChat");
-
-            if (dayParam) {
-              setViewingDay(parseInt(dayParam));
-              if (openChatParam === "true") {
-                setIsChatModalOpen(true);
-              }
-            } else if (location.state?.targetDay) {
-              const maxDay = data.progress?.length || 1;
-              setViewingDay(Math.min(location.state.targetDay, maxDay));
-            } else {
-              const firstIncomplete = data.progress?.find((p) => !p.completed);
-              setViewingDay(
-                firstIncomplete
-                  ? firstIncomplete.day
-                  : data.progress?.length || 1,
-              );
-            }
+            const processed = {
+              ...found,
+              dailyContent: approvedDailyContent.map((c: any) => ({
+                ...c,
+                taskPrompts: (c as any).taskPrompts || [c.taskPrompt || '']
+              })),
+              duration: found.duration || found.pendingChanges?.duration || 0,
+              outcomes: Array.isArray(found.outcomes) && found.outcomes.length > 0 ? found.outcomes : (Array.isArray(found.pendingChanges?.outcomes) ? found.pendingChanges.outcomes : []),
+              forWho: Array.isArray(found.forWho) && found.forWho.length > 0 ? found.forWho : (Array.isArray(found.pendingChanges?.forWho) ? found.pendingChanges.forWho : []),
+              notForWho: Array.isArray(found.notForWho) && found.notForWho.length > 0 ? found.notForWho : (Array.isArray(found.pendingChanges?.notForWho) ? found.pendingChanges.notForWho : []),
+              methodSnapshot: Array.isArray(found.methodSnapshot) && found.methodSnapshot.length > 0 ? found.methodSnapshot : (Array.isArray(found.pendingChanges?.methodSnapshot) ? found.pendingChanges.methodSnapshot : []),
+              dynamicSections: Array.isArray(found.dynamicSections) && found.dynamicSections.length > 0 ? found.dynamicSections : (Array.isArray(found.pendingChanges?.dynamicSections) ? found.pendingChanges.dynamicSections : [])
+            };
+            setSprint(processed);
           }
+        });
+      }
+
+      if (!deepLinkApplied) {
+        deepLinkApplied = true;
+        const params = new URLSearchParams(location.search);
+        const dayParam = params.get("day");
+        const openChatParam = params.get("openChat");
+
+        if (dayParam) {
+          setViewingDay(parseInt(dayParam));
+          if (openChatParam === "true") {
+            setIsChatModalOpen(true);
+          }
+        } else if (location.state?.targetDay) {
+          const maxDay = data.progress?.length || 1;
+          setViewingDay(Math.min(location.state.targetDay, maxDay));
+        } else {
+          const firstIncomplete = data.progress?.find((p) => !p.completed);
+          setViewingDay(
+            firstIncomplete
+              ? firstIncomplete.day
+              : data.progress?.length || 1,
+          );
         }
-      },
-    );
+      }
+    };
+
+    const stateEnrollment = (location.state as any)?.enrollment as ParticipantSprint | undefined;
+    const stateUserId = stateEnrollment?.user_id;
+
+    let unsubscribe: () => void = () => {};
+    if (isCoachReviewFlag && stateUserId) {
+      if (stateEnrollment) {
+        handleLoadedEnrollment(stateEnrollment);
+      }
+      const directRef = doc(db, "users", stateUserId, "enrollments", enrollmentId);
+      unsubscribe = onSnapshot(directRef, (snap) => {
+        if (snap.exists()) {
+          handleLoadedEnrollment({ id: snap.id, ...snap.data() } as ParticipantSprint);
+        }
+      });
+    } else {
+      unsubscribe = sprintService.subscribeToEnrollment(
+        enrollmentId,
+        async (data) => {
+          if (data) {
+            handleLoadedEnrollment(data);
+          }
+        },
+      );
+    }
+
     return () => {
       unsubscribe();
       if (unsubSprint) unsubSprint();
     };
-  }, [enrollmentId, location.search, isPreview, previewSprintId, user?.id, location.state]);
+  }, [enrollmentId, location.search, isPreview, isCoachReviewFlag, previewSprintId, user?.id, location.state]);
+
+  // Load participant profile during Coach Review for accurate personalized text/metadata
+  useEffect(() => {
+    if (!isCoachReview || !enrollment?.user_id) return;
+    if (reviewStudent?.id === enrollment.user_id) return;
+    userService.getUsersByIds([enrollment.user_id]).then((users) => {
+      if (users && users.length > 0 && users[0]) {
+        setReviewStudent(users[0]);
+      }
+    }).catch(() => {});
+  }, [isCoachReview, enrollment?.user_id, reviewStudent?.id]);
 
   // Clean viewport body scroll locking for full-bleed focus mode
   useEffect(() => {
@@ -3301,11 +3379,12 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   // Check for unread messages
   useEffect(() => {
     if (!enrollment || !user || isChatModalOpen) return;
+    const targetParticipantId = isCoachReview ? (enrollment.user_id || user.id) : user.id;
 
     const checkUnread = async () => {
       const hasUnread = await chatService.hasUnreadMessages(
         enrollment.sprint_id,
-        user.id,
+        targetParticipantId,
         viewingDay,
         user.id,
       );
@@ -3315,7 +3394,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     checkUnread();
     const interval = setInterval(checkUnread, 10000); // Check every 10s
     return () => clearInterval(interval);
-  }, [enrollment, user, viewingDay, isChatModalOpen]);
+  }, [enrollment, user, viewingDay, isChatModalOpen, isCoachReview]);
 
   useEffect(() => {
     const loadSettings = async () => {
@@ -3490,7 +3569,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
   // Debounced autosave hook for participant inputs
   useEffect(() => {
-    if (!enrollment || !taskInputs || !dayContent) return;
+    if (!enrollment || !taskInputs || !dayContent || isCoachReview) return;
     if (!isPreview && dayProgress?.completed) return;
 
     const sanitizedInputs = cleanAllStepAnswersForStorage(taskInputs, dayContent);
@@ -3613,7 +3692,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   }, [enrollment, user, location.state, hasTriggeredAutoClaim]);
 
   useEffect(() => {
-    if (isPreview) return;
+    if (isPreview || isCoachReview) return;
     if (!notificationsEnabled || !enrollment || !sprint || !enrollment.progress)
       return;
 
@@ -3700,10 +3779,10 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   }, [isPreview, enrollment, sprint, viewingDay]);
 
   useEffect(() => {
-    if (dayLockDetails.requiresPayment) {
+    if (dayLockDetails.requiresPayment && !isCoachReview) {
       setIsPreviewPaymentModalOpen(true);
     }
-  }, [dayLockDetails.requiresPayment]);
+  }, [dayLockDetails.requiresPayment, isCoachReview]);
 
   useEffect(() => {
     if (dayLockDetails.isLocked && dayLockDetails.unlockTime) {
@@ -3726,7 +3805,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     const newState = !soundEnabled;
     setSoundEnabled(newState);
     setSoundSettings(newState);
-    if (!enrollment) return;
+    if (!enrollment || isCoachReview) return;
     try {
       const enrollmentRef = doc(db, "users", enrollment.user_id, "enrollments", enrollment.id);
       await updateDoc(enrollmentRef, { soundDisabled: !newState });
@@ -3736,7 +3815,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   };
 
   const toggleNotificationsState = async (forcedState?: boolean) => {
-    if (!enrollment || !user) return;
+    if (!enrollment || !user || isCoachReview) return;
     triggerHaptic(hapticPatterns.light);
     const newState =
       forcedState !== undefined ? forcedState : !notificationsEnabled;
@@ -3825,7 +3904,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   };
 
   const handleFinishDay = async () => {
-    if (!enrollment || isSubmitting || !enrollment.progress) return;
+    if (!enrollment || isSubmitting || !enrollment.progress || isCoachReview) return;
     setIsSubmitting(true);
     try {
       const timestamp = new Date().toISOString();
@@ -4206,7 +4285,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   };
 
   const handleToggleReminder = async () => {
-    if (!enrollment) return;
+    if (!enrollment || isCoachReview) return;
     const newState = !enrollment.checkInReminderEnabled;
     try {
       const enrollmentRef = doc(db, "users", enrollment.user_id, "enrollments", enrollment.id);
@@ -4221,13 +4300,13 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   };
 
   const handleCheckIn = async (day: number) => {
-    if (!enrollment || !user) return;
+    if (!enrollment || !user || isCoachReview) return;
 
     setConfirmCheckInDay(day);
   };
 
   const executeCheckIn = async (day: number) => {
-    if (!enrollment || !user) return;
+    if (!enrollment || !user || isCoachReview) return;
     console.log("[SprintView] executing check-in for day:", day);
 
     // Check if already checked in for this day
@@ -4421,7 +4500,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       </div>
 
       <div className="space-y-0.5">
-        {isQueuedOrInactive && (
+        {isQueuedOrInactive && !isCoachReview && (
           <button
             type="button"
             onClick={() => {
@@ -4454,47 +4533,51 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           <span className="truncate">View Sprint Overview</span>
         </button>
 
-        <button
-          type="button"
-          onClick={handleShareSprint}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
-        >
-          <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
-            <Share2 className="w-4 h-4" />
-          </div>
-          <span className="truncate">Share Sprint</span>
-        </button>
-
-        {isSprintCompleted ? (
-          <button
-            type="button"
-            onClick={handleOpenRerun}
-            className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[#0E7850]/10 text-[#0E7850] flex items-center justify-center shrink-0">
-                <RotateCcw className="w-4 h-4" />
+        {!isCoachReview && (
+          <>
+            <button
+              type="button"
+              onClick={handleShareSprint}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
+                <Share2 className="w-4 h-4" />
               </div>
-              <span className="truncate">Rerun Sprint</span>
-            </div>
-            <span className="text-[9px] font-black text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0">
-              50% Off
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setIsKebabMenuOpen(false);
-              setIsRestartModalOpen(true);
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
-          >
-            <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
-              <RotateCcw className="w-4 h-4" />
-            </div>
-            <span className="truncate">Restart Sprint</span>
-          </button>
+              <span className="truncate">Share Sprint</span>
+            </button>
+
+            {isSprintCompleted ? (
+              <button
+                type="button"
+                onClick={handleOpenRerun}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#0E7850]/10 text-[#0E7850] flex items-center justify-center shrink-0">
+                    <RotateCcw className="w-4 h-4" />
+                  </div>
+                  <span className="truncate">Rerun Sprint</span>
+                </div>
+                <span className="text-[9px] font-black text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0">
+                  50% Off
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsKebabMenuOpen(false);
+                  setIsRestartModalOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-800 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
+                  <RotateCcw className="w-4 h-4" />
+                </div>
+                <span className="truncate">Restart Sprint</span>
+              </button>
+            )}
+          </>
         )}
 
         {isPreview && (
@@ -4553,12 +4636,28 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
             <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
               <MessageCircle className="w-4 h-4" />
             </div>
-            <span className="truncate">Request Guidance</span>
+            <span className="truncate">{isCoachReview ? "Coaching Chat" : "Request Guidance"}</span>
           </div>
           {hasUnreadMessages && (
             <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 animate-pulse"></span>
           )}
         </button>
+
+        {isCoachReview && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsKebabMenuOpen(false);
+              handleExitCoachReview();
+            }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold text-gray-700 hover:text-gray-950 hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer border-t border-gray-100 mt-1 pt-2.5"
+          >
+            <div className="w-8 h-8 rounded-xl bg-gray-50 text-gray-700 flex items-center justify-center shrink-0">
+              <ArrowLeft className="w-4 h-4" />
+            </div>
+            <span className="truncate">Back to Review</span>
+          </button>
+        )}
       </div>
     </>
   );
@@ -4580,7 +4679,8 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         isOpen={isChatModalOpen}
         onClose={() => setIsChatModalOpen(false)}
         sprintId={sprint?.id || ""}
-        participantId={user?.id || ""}
+        participantId={isCoachReview ? (enrollment?.user_id || "") : (user?.id || "")}
+        currentUserId={user?.id}
         day={viewingDay}
         sprintTitle={sprint?.title || ""}
       />
@@ -5382,6 +5482,18 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                     <X className="w-4 h-4" />
                   </button>
                 )}
+                {isCoachReview && (
+                  <button
+                    type="button"
+                    onClick={handleExitCoachReview}
+                    className="h-10 px-3 bg-white border border-gray-100 hover:bg-gray-50 text-gray-700 hover:text-gray-950 rounded-2xl shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-wider whitespace-nowrap shrink-0"
+                    title="Back to Participant Review"
+                    aria-label="Back to Participant Review"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Back</span>
+                  </button>
+                )}
                 <div className="h-10 px-3.5 rounded-2xl bg-[#0E7850] text-white flex items-center justify-center shadow-md shrink-0 select-none whitespace-nowrap">
                   <span className="text-xs font-black tracking-tight leading-none tabular-nums">Move {viewingDay}</span>
                 </div>
@@ -5440,19 +5552,21 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                 </p>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full max-w-md">
                   <button
-                    onClick={() => navigate("/dashboard")}
+                    onClick={() => (isCoachReview ? handleExitCoachReview() : navigate("/dashboard"))}
                     className="w-full sm:w-auto px-8 py-4 bg-primary text-white rounded-[2rem] text-[10px] font-black uppercase tracking-[0.3em] shadow-2xl shadow-primary/20 active:scale-95 transition-all hover:scale-[1.02] cursor-pointer"
                   >
-                    Return to Active Focus
+                    {isCoachReview ? "Back to Review" : "Return to Active Focus"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsActivateModalOpen(true)}
-                    className="w-full sm:w-auto px-8 py-4 bg-emerald-50 text-[#0E7850] hover:bg-emerald-100 border border-emerald-200 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#0E7850]" />
-                    <span>Activate this Sprint</span>
-                  </button>
+                  {!isCoachReview && (
+                    <button
+                      type="button"
+                      onClick={() => setIsActivateModalOpen(true)}
+                      className="w-full sm:w-auto px-8 py-4 bg-emerald-50 text-[#0E7850] hover:bg-emerald-100 border border-emerald-200 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#0E7850]" />
+                      <span>Activate this Sprint</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ) : dayLockDetails.isLocked ? (
@@ -5571,6 +5685,18 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                   <X className="w-4 h-4" />
                 </button>
               )}
+              {isCoachReview && (
+                <button
+                  type="button"
+                  onClick={handleExitCoachReview}
+                  className="h-10 px-3 bg-white border border-gray-100 hover:bg-gray-50 text-gray-700 hover:text-gray-950 rounded-2xl shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-wider whitespace-nowrap shrink-0"
+                  title="Back to Participant Review"
+                  aria-label="Back to Participant Review"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              )}
               <div className="relative" ref={kebabMenuRef}>
                 <button
                   type="button"
@@ -5610,7 +5736,13 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                 const firstIncomplete =
                   enrollment.progress?.find((p) => !p.completed)?.day ||
                   sprint.duration;
-                const isDisabled = isPreview ? false : (day > firstIncomplete);
+                const isDisabled = isPreview
+                  ? false
+                  : enrollment.status === "completed"
+                  ? false
+                  : isCoachReview
+                  ? (day > firstIncomplete && !isCompleted)
+                  : (day > firstIncomplete);
 
                 return (
                   <button
@@ -5661,19 +5793,21 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                 </p>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full max-w-md">
                   <button
-                    onClick={() => navigate("/dashboard")}
+                    onClick={() => (isCoachReview ? handleExitCoachReview() : navigate("/dashboard"))}
                     className="w-full sm:w-auto px-8 py-4 bg-primary text-white rounded-[2rem] text-[10px] font-black uppercase tracking-[0.3em] shadow-2xl shadow-primary/20 active:scale-95 transition-all hover:scale-[1.02] cursor-pointer"
                   >
-                    Return to Active Focus
+                    {isCoachReview ? "Back to Review" : "Return to Active Focus"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsActivateModalOpen(true)}
-                    className="w-full sm:w-auto px-8 py-4 bg-emerald-50 text-[#0E7850] hover:bg-emerald-100 border border-emerald-200 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#0E7850]" />
-                    <span>Activate this Sprint</span>
-                  </button>
+                  {!isCoachReview && (
+                    <button
+                      type="button"
+                      onClick={() => setIsActivateModalOpen(true)}
+                      className="w-full sm:w-auto px-8 py-4 bg-emerald-50 text-[#0E7850] hover:bg-emerald-100 border border-emerald-200 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-sm active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#0E7850]" />
+                      <span>Activate this Sprint</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ) : dayLockDetails.isLocked ? (
@@ -5803,13 +5937,13 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 </SectionHeading>
 
                               <div className={`text-gray-950 leading-tight ${activeFullBleed ? 'text-[18px]' : 'text-[18px] leading-relaxed'} ${dayContent?.taskFootnotes?.[i] ? 'mb-3' : 'mb-6'}`}>
-                                <FormattedText text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, user)} />
+                                <FormattedText text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)} />
                               </div>
 
                               {effectiveFootnote && (
                                 <div className="mb-6 flex flex-col gap-4">
                                   <div className={`text-left text-emerald-600 font-bold leading-relaxed animate-fade-in text-xs`}>
-                                    <FormattedText className="text-xs font-bold text-emerald-600" text={formatInterpolatedText(effectiveFootnote, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, user)} />
+                                    <FormattedText className="text-xs font-bold text-emerald-600" text={formatInterpolatedText(effectiveFootnote, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)} />
                                   </div>
                                 </div>
                               )}
@@ -7134,12 +7268,12 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                           return (
                             <>
                               <div className={`text-gray-950 leading-tight ${activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'} ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
-                                <FormattedText text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, user)} />
+                                <FormattedText text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)} />
                               </div>
                               {effectiveFootnote && (
                                 <div className="mb-6 flex flex-col gap-4">
                                   <div className={`text-left text-emerald-600 font-bold leading-relaxed animate-fade-in text-xs`}>
-                                    <FormattedText className="text-xs font-bold text-emerald-600" text={formatInterpolatedText(effectiveFootnote, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, user)} />
+                                    <FormattedText className="text-xs font-bold text-emerald-600" text={formatInterpolatedText(effectiveFootnote, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)} />
                                   </div>
                                 </div>
                               )}
