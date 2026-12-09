@@ -166,7 +166,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
                 );
               } else if (bulletChar === '•' || bulletChar === '*' || bulletChar === '-' || bulletChar === '') {
                 bulletElement = (
-                  <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#0E7850] flex-shrink-0" />
+                  <span className="mt-[0.62em] w-[0.38em] h-[0.38em] rounded-full bg-[#0E7850] flex-shrink-0" />
                 );
               } else {
                 bulletElement = (
@@ -177,7 +177,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
               }
             } else {
               bulletElement = (
-                <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#0E7850] flex-shrink-0" />
+                <span className="mt-[0.62em] w-[0.38em] h-[0.38em] rounded-full bg-[#0E7850] flex-shrink-0" />
               );
             }
 

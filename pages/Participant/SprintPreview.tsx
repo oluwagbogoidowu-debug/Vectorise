@@ -2322,7 +2322,10 @@ const SprintPreview: React.FC = () => {
                                         Action Step {getVisibleStepIndexOrder(i)}
                                     </SectionHeading>
                                     <div className={`text-gray-950 text-xl sm:text-2xl md:text-3xl leading-tight relative ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
-                                        <FormattedText text={formatInterpolatedText(effectivePrompt, day1Content, taskInputs, sprint?.dailyContent, undefined, user)} />
+                                        <FormattedText
+                                            className={effectiveInputType === "none" ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : ""}
+                                            text={formatInterpolatedText(effectivePrompt, day1Content, taskInputs, sprint?.dailyContent, undefined, user)}
+                                        />
                                     </div>
                                     {effectiveFootnote && (
                                         <div className="mb-6 text-left text-emerald-600 font-bold text-xs leading-relaxed animate-fade-in">
