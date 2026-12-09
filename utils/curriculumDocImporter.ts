@@ -126,10 +126,14 @@ function htmlToStructuredCurriculumText(html: string): string {
     return acc;
   };
 
+  const normalizeBulletGlyphs = (str: string): string =>
+    str
+      .replace(/^[\uF0B7\uF0A7\uF076\uF0D8\uF0FC●▪▫◦‣⁃○■➢➣➤]\s*/, '• ');
+
   const pushBlockLines = (raw: string) => {
     const split = raw.replace(/\r\n?/g, '\n').split('\n');
     for (const part of split) {
-      const trimmed = part.replace(/[ \t]+/g, ' ').trim();
+      const trimmed = normalizeBulletGlyphs(part.replace(/[ \t]+/g, ' ').trim());
       if (trimmed) {
         lines.push(trimmed);
       }
@@ -154,9 +158,9 @@ function htmlToStructuredCurriculumText(html: string): string {
     'tr',
   ]);
 
-  const walk = (node: Node) => {
+  const walk = (node: Node, listDepth = 0) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const txt = (node.textContent || '').replace(/\u00A0/g, ' ').trim();
+      const txt = normalizeBulletGlyphs((node.textContent || '').replace(/\u00A0/g, ' ').trim());
       if (txt) lines.push(txt);
       return;
     }
@@ -169,10 +173,11 @@ function htmlToStructuredCurriculumText(html: string): string {
       const isOrdered = tag === 'ol';
       const startAttr = el.getAttribute('start');
       let counter = startAttr && !isNaN(Number(startAttr)) ? Number(startAttr) : 1;
+      const indent = listDepth > 0 ? '  '.repeat(listDepth) : '';
 
       Array.from(el.children).forEach((child) => {
         if (child.tagName.toLowerCase() !== 'li') {
-          walk(child);
+          walk(child, listDepth);
           return;
         }
         const childBlocks: string[] = [];
@@ -207,31 +212,52 @@ function htmlToStructuredCurriculumText(html: string): string {
 
         if (isOrdered) {
           if (childBlocks.length === 0) {
-            lines.push(`${counter}. `);
+            lines.push(`${indent}${counter}. `);
           } else {
             const first = childBlocks[0];
             if (/^\d+[.)]\s*/.test(first)) {
-              lines.push(first);
+              lines.push(`${indent}${first}`);
             } else {
-              lines.push(`${counter}. ${first}`);
+              lines.push(`${indent}${counter}. ${first}`);
             }
             for (let i = 1; i < childBlocks.length; i++) {
-              lines.push(childBlocks[i]);
+              lines.push(`${indent}${childBlocks[i]}`);
             }
           }
           counter += 1;
         } else {
-          childBlocks.forEach((b) => lines.push(b));
+          if (childBlocks.length > 0) {
+            const first = normalizeBulletGlyphs(childBlocks[0]);
+            if (/^(?:[↠•→\-\*\+]|->|=>)\s/.test(first)) {
+              lines.push(`${indent}${first}`);
+            } else {
+              lines.push(`${indent}• ${first}`);
+            }
+            for (let i = 1; i < childBlocks.length; i++) {
+              lines.push(`${indent}${normalizeBulletGlyphs(childBlocks[i])}`);
+            }
+          }
         }
 
-        subLists.forEach((sl) => walk(sl));
+        subLists.forEach((sl) => walk(sl, listDepth + 1));
       });
-      lines.push('');
+      if (listDepth === 0) {
+        lines.push('');
+      }
       return;
     }
 
     if (tag === 'li') {
-      pushBlockLines(extractInlineText(el));
+      const blocks: string[] = [];
+      pushStrLines(blocks, extractInlineText(el));
+      blocks.forEach((b, idx) => {
+        const norm = normalizeBulletGlyphs(b);
+        if (idx === 0 && !/^(?:[↠•→\-\*\+]|\d+[.)]|->|=>)\s/.test(norm)) {
+          lines.push(`• ${norm}`);
+        } else {
+          lines.push(norm);
+        }
+      });
       return;
     }
 
@@ -241,7 +267,7 @@ function htmlToStructuredCurriculumText(html: string): string {
         return BLOCK_TAGS.has(cTag) || cTag === 'ol' || cTag === 'ul';
       });
       if (hasNestedBlocks) {
-        el.childNodes.forEach((child) => walk(child));
+        el.childNodes.forEach((child) => walk(child, listDepth));
       } else {
         pushBlockLines(extractInlineText(el));
       }
@@ -256,7 +282,7 @@ function htmlToStructuredCurriculumText(html: string): string {
       return;
     }
 
-    el.childNodes.forEach((child) => walk(child));
+    el.childNodes.forEach((child) => walk(child, listDepth));
   };
 
   function pushStrLines(target: string[], raw: string) {
@@ -529,6 +555,7 @@ interface StepBuilder {
 interface MoveBuilder {
   day: number;
   hasInsightSection: boolean;
+  usesNamedSteps: boolean;
   insightLines: string[];
   steps: StepBuilder[];
   progressNoteLines: string[];
@@ -600,6 +627,7 @@ export function parseSprintCurriculumText(
       existing = {
         day: safeDay,
         hasInsightSection: false,
+        usesNamedSteps: false,
         insightLines: [],
         steps: [],
         progressNoteLines: [],
@@ -620,7 +648,9 @@ export function parseSprintCurriculumText(
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    const trimmedRaw = rawLine.trim();
+    const trimmedRaw = rawLine
+      .trim()
+      .replace(/^[\uF0B7\uF0A7\uF076\uF0D8\uF0FC●▪▫◦‣⁃○■➢➣➤]\s*/, '• ');
     const clean = stripFormattingWrappers(trimmedRaw);
 
     if (!clean) {
@@ -748,21 +778,40 @@ export function parseSprintCurriculumText(
       continue;
     }
 
-    // 3. Explicit Step Header ("Action Step 1 ...", "Step 1: ...") OR numbered step ("1. ...", "2. ")
+    // 3. Explicit Step Header ("Action Step 1 ...", "Step 1: ...") OR top-level numbered step ("1. ...", "2. ")
     const namedStepMatch = clean.match(
       /^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—]|\s|$)\s*(.*)$/i
     );
-    const numberedStepMatch =
+    const isIndentedNestedLine = /^\s{2,}/.test(rawLine);
+    const rawNumberedMatch =
+      !namedStepMatch &&
+      !isIndentedNestedLine &&
       section !== 'insight' &&
       section !== 'progressNote' &&
       section !== 'bridgeNote' &&
-      section !== 'completionNote'
+      section !== 'completionNote' &&
+      !(currentMove?.usesNamedSteps)
         ? clean.match(/^(\d+)\s*[.)]\s*(.*)$/)
         : null;
+
+    // If a numbered line (like 1. Sub-item) appears inside an already-active step's prompt before any metadata, treat it as part of that step's content
+    const parsedCandidateNum = rawNumberedMatch ? parseInt(rawNumberedMatch[1], 10) : null;
+    const isSubListInsidePrompt = Boolean(
+      rawNumberedMatch &&
+        currentStep &&
+        stepSubSection === 'prompt' &&
+        currentStep.promptLines.some((l) => l.trim().length > 0) &&
+        parsedCandidateNum !== null &&
+        parsedCandidateNum <= currentStep.stepNumber
+    );
+    const numberedStepMatch = isSubListInsidePrompt ? null : rawNumberedMatch;
 
     if (namedStepMatch || numberedStepMatch) {
       flushStep();
       if (!currentMove) currentMove = ensureMove(fallbackDay);
+      if (namedStepMatch) {
+        currentMove.usesNamedSteps = true;
+      }
       section = 'steps';
       const stepNum = parseInt((namedStepMatch || numberedStepMatch)![1], 10);
       let rest = ((namedStepMatch || numberedStepMatch)![2] || '').trim();
