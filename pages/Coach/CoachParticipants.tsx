@@ -264,6 +264,9 @@ export const CoachParticipants: React.FC = () => {
                         if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
                         if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
                         if (res.length > 0) return Array.from(new Set(res));
+                        if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+                            return Object.values(parsed.optionEdits).map((s: any) => String(s).trim()).filter(Boolean);
+                        }
                         if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
                             return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
                         }
@@ -1739,7 +1742,6 @@ export const CoachParticipants: React.FC = () => {
                                                                                 onChange={() => {}}
                                                                                 isMultiSelect={isMultiSelect}
                                                                                 isArrange={false}
-                                                                                isAddEnabled={Boolean(contentData?.taskPollAdd?.[idx])}
                                                                                 isEditable={Boolean(contentData?.taskPollEditable?.[idx])}
                                                                                 isLabelEnabled={Boolean(contentData?.taskPollLabelEnabled?.[idx])}
                                                                                 labelOptions={getStepPollLabelOptions(contentData, idx, true)}

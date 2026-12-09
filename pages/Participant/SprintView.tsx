@@ -2563,6 +2563,9 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
               if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
               if (res.length > 0) return Array.from(new Set(res));
+              if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+                return Object.values(parsed.optionEdits).map((s: any) => String(s).trim()).filter(Boolean);
+              }
               if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
                 return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
               }
@@ -4387,10 +4390,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               parsed.optionLabels &&
               Object.values(parsed.optionLabels).some(Boolean)
             );
+            const hasEdits = Boolean(
+              dayContent?.taskPollEditable?.[i] &&
+              parsed.optionEdits &&
+              Object.values(parsed.optionEdits).some(Boolean)
+            );
             return Boolean(
-              (parsed.selectedChoices && parsed.selectedChoices.length > 0) ||
-              parsed.choice ||
-              hasClassification
+              (!dayContent?.taskPollEditable?.[i] && ((parsed.selectedChoices && parsed.selectedChoices.length > 0) || parsed.choice)) ||
+              hasClassification ||
+              hasEdits
             );
           }
         } catch (e) {}
@@ -6163,7 +6171,6 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           }}
                                           isMultiSelect={!!dayContent.taskPollMultiSelect?.[i]}
                                           isArrange={!!dayContent.taskPollArrange?.[i]}
-                                          isAddEnabled={!!dayContent.taskPollAdd?.[i]}
                                           isEditable={!!dayContent.taskPollEditable?.[i]}
                                           isLabelEnabled={!!dayContent.taskPollLabelEnabled?.[i]}
                                           labelOptions={getStepPollLabelOptions(dayContent, i, true)}
@@ -6702,10 +6709,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                 parsed.optionLabels &&
                                                 Object.values(parsed.optionLabels).some(Boolean)
                                               );
+                                              const hasEdits = Boolean(
+                                                dayContent?.taskPollEditable?.[i] &&
+                                                parsed.optionEdits &&
+                                                Object.values(parsed.optionEdits).some(Boolean)
+                                              );
                                               stepCompleted = Boolean(
-                                                (parsed.selectedChoices && parsed.selectedChoices.length > 0) ||
-                                                parsed.choice ||
-                                                hasClassif
+                                                (!dayContent?.taskPollEditable?.[i] && ((parsed.selectedChoices && parsed.selectedChoices.length > 0) || parsed.choice)) ||
+                                                hasClassif ||
+                                                hasEdits
                                               );
                                             } else {
                                               stepCompleted = true;
@@ -7130,7 +7142,6 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                     }}
                                     isMultiSelect={!!dayContent?.taskPollMultiSelect?.[0]}
                                     isArrange={!!dayContent?.taskPollArrange?.[0]}
-                                    isAddEnabled={!!dayContent?.taskPollAdd?.[0]}
                                     isEditable={!!dayContent?.taskPollEditable?.[0]}
                                     isLabelEnabled={!!dayContent?.taskPollLabelEnabled?.[0]}
                                     labelOptions={getStepPollLabelOptions(dayContent, 0, true)}

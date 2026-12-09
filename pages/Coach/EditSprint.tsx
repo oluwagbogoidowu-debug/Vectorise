@@ -2172,31 +2172,6 @@ const EditSprint: React.FC = () => {
     setSaveStatus('idle');
   };
 
-  const handleTogglePollAdd = (index: number) => {
-    setSprint(prev => {
-        if (!prev) return null;
-        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
-        if (existingContentIndex < 0) return prev;
-        
-        let updatedDailyContent = [...prev.dailyContent];
-        let currentAdd = Array.isArray(updatedDailyContent[existingContentIndex].taskPollAdd)
-            ? [...(updatedDailyContent[existingContentIndex].taskPollAdd || [])]
-            : [];
-        
-        while (currentAdd.length <= index) {
-            currentAdd.push(false);
-        }
-        currentAdd[index] = !currentAdd[index];
-        
-        updatedDailyContent[existingContentIndex] = {
-            ...updatedDailyContent[existingContentIndex],
-            taskPollAdd: currentAdd
-        };
-        return { ...prev, dailyContent: updatedDailyContent };
-    });
-    setSaveStatus('idle');
-  };
-
   const handleTogglePollEditable = (index: number) => {
     setSprint(prev => {
         if (!prev) return null;
@@ -3988,7 +3963,6 @@ const EditSprint: React.FC = () => {
                         onChange={(newVal) => setPreviewInputs(prev => ({ ...prev, [i]: newVal }))}
                         isMultiSelect={!!currentContent.taskPollMultiSelect?.[i]}
                         isArrange={!!currentContent.taskPollArrange?.[i]}
-                        isAddEnabled={!!currentContent.taskPollAdd?.[i]}
                         isEditable={!!currentContent.taskPollEditable?.[i]}
                         isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
                         labelOptions={getStepPollLabelOptions(currentContent, i, true)}
@@ -6649,22 +6623,9 @@ const EditSprint: React.FC = () => {
                                                         <div className="flex items-center gap-2">
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleTogglePollAdd(index)}
-                                                                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollAdd?.[index] ? 'bg-rose-500 justify-end' : 'bg-gray-200 justify-start'}`}
-                                                                title="Add: When enabled, participants can add a custom answer under the last poll option (text input or tag input if multi-select is enabled)."
-                                                            >
-                                                                <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollAdd?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
-                                                            </button>
-                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5 whitespace-nowrap">
-                                                                Add
-                                                            </span>
-                                                        </div>
-                                                        <div className="flex items-center gap-2">
-                                                            <button
-                                                                type="button"
                                                                 onClick={() => handleTogglePollEditable(index)}
                                                                 className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollEditable?.[index] ? 'bg-amber-500 justify-end' : 'bg-gray-200 justify-start'}`}
-                                                                title="Edit: Show an edit icon beside each poll option so participants can rename or edit options before selecting."
+                                                                title="Edit: Turn this poll into an edit-only list (options cannot be selected; participants only edit options)."
                                                             >
                                                                 <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollEditable?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
                                                             </button>
@@ -6745,20 +6706,11 @@ const EditSprint: React.FC = () => {
                                                                         opts.push('');
                                                                     }
                                                                 }
-                                                                const isAddSet = !!currentContent.taskPollAdd?.[index];
-                                                                const lastFilledIdx = opts.map(o => (o || '').trim()).findLastIndex(o => o.length > 0);
-                                                                const lastOptIdx = lastFilledIdx !== -1 ? lastFilledIdx : (opts.length > 0 ? opts.length - 1 : 0);
-
                                                                 return opts.map((opt, optIndex) => {
-                                                                    const isLastOption = isAddSet && (optIndex === lastOptIdx);
                                                                     return (
                                                                         <div key={optIndex} className="flex gap-2 items-center group/opt">
-                                                                            <div className={`w-5 h-5 rounded flex items-center justify-center ${isLastOption ? 'bg-rose-50 ring-2 ring-red-400' : 'bg-gray-50 text-gray-400'} text-xs font-bold shrink-0 transition-all`}>
-                                                                                {isLastOption ? (
-                                                                                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm animate-pulse" title="Add enabled for this last option" />
-                                                                                ) : (
-                                                                                    <span>●</span>
-                                                                                )}
+                                                                            <div className="w-5 h-5 rounded flex items-center justify-center bg-gray-50 text-gray-400 text-xs font-bold shrink-0 transition-all">
+                                                                                <span>●</span>
                                                                             </div>
                                                                             <input 
                                                                                 type="text"
@@ -6769,15 +6721,9 @@ const EditSprint: React.FC = () => {
                                                                                     }
                                                                                     handleTaskPollOptionChange(index, optIndex, e.target.value);
                                                                                 }}
-                                                                                className={`flex-1 px-3 py-2 bg-white border ${isLastOption ? 'border-red-300 focus:border-red-500 focus:ring-red-100' : 'border-gray-200 focus:border-primary focus:ring-primary/10'} rounded-lg text-sm font-medium focus:ring-2 outline-none transition-all`}
+                                                                                className="flex-1 px-3 py-2 bg-white border border-gray-200 focus:border-primary focus:ring-primary/10 rounded-lg text-sm font-medium focus:ring-2 outline-none transition-all"
                                                                                 placeholder="Additional custom option..."
                                                                             />
-                                                                            {isLastOption && (
-                                                                                <span className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-red-600 bg-red-50 border border-red-200 px-2.5 py-1.5 rounded-lg shrink-0 shadow-xs animate-fade-in" title="Add enabled for this option">
-                                                                                    <span className="w-2 h-2 rounded-full bg-red-500" />
-                                                                                    Add Option
-                                                                                </span>
-                                                                            )}
                                                                             <button 
                                                                                 type="button"
                                                                                 onClick={() => {
@@ -7376,7 +7322,6 @@ const EditSprint: React.FC = () => {
                                                 : optionsList.filter(Boolean);
                                             
                                             const isMultiSelect = !!currentContent.taskPollMultiSelect?.[i];
-                                            const isAddSet = !!currentContent.taskPollAdd?.[i];
                                             return (
                                                 <div className="space-y-3 bg-indigo-50/5 border border-indigo-100/60 rounded-2xl p-4 text-left animate-fade-in">
                                                     <div className="flex items-center justify-between text-indigo-900/40 text-[10px] font-black uppercase tracking-wide">
@@ -7390,7 +7335,6 @@ const EditSprint: React.FC = () => {
                                                             onChange={(newVal) => setPreviewInputs(prev => ({ ...prev, [i]: newVal }))}
                                                             isMultiSelect={isMultiSelect}
                                                             isArrange={!!currentContent.taskPollArrange?.[i]}
-                                                            isAddEnabled={isAddSet}
                                                             isEditable={!!currentContent.taskPollEditable?.[i]}
                                                             isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
                                                             labelOptions={getStepPollLabelOptions(currentContent, i, true)}

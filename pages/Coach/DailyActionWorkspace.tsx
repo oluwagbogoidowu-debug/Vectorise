@@ -818,14 +818,6 @@ export default function DailyActionWorkspace({
     updateFieldForDay(dayNum, 'taskPollArrange', arrange);
   };
 
-  const handleTogglePollAdd = (dayNum: number, index: number) => {
-    const dayContent = getDailyContentForDay(dayNum);
-    const addArr = [...(dayContent.taskPollAdd || [])];
-    while (addArr.length <= index) addArr.push(false);
-    addArr[index] = !addArr[index];
-    updateFieldForDay(dayNum, 'taskPollAdd', addArr);
-  };
-
   const handleTogglePollEditable = (dayNum: number, index: number) => {
     const dayContent = getDailyContentForDay(dayNum);
     const editArr = [...(dayContent.taskPollEditable || [])];
@@ -3509,26 +3501,10 @@ export default function DailyActionWorkspace({
                               type="button"
                               onClick={() => {
                                 setSelectedDay(dayNum);
-                                handleTogglePollAdd(dayNum, activeIdx);
-                              }}
-                              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${dayContent.taskPollAdd?.[activeIdx] ? 'bg-rose-500 justify-end' : 'bg-gray-200 justify-start'}`}
-                              title="Add: When enabled, participants can add a custom answer under the last poll option (text input or tag input if multi-select is enabled)."
-                            >
-                              <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollAdd?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
-                            </button>
-                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5 whitespace-nowrap">
-                              Add
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedDay(dayNum);
                                 handleTogglePollEditable(dayNum, activeIdx);
                               }}
                               className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${dayContent.taskPollEditable?.[activeIdx] ? 'bg-amber-500 justify-end' : 'bg-gray-200 justify-start'}`}
-                              title="Edit: Show an edit icon beside each poll option so participants can rename or edit options before selecting."
+                              title="Edit: Turn this poll into an edit-only list (options cannot be selected; participants only edit options)."
                             >
                               <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollEditable?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
                             </button>

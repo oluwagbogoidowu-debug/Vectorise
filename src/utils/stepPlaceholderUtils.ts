@@ -273,7 +273,8 @@ export function resolveUserMetadataValue(
                     answerText = String(Object.values(parsed)[s.fieldIndex] || '');
                   }
                 } else {
-                  answerText = parsed.text || parsed.choice || (Array.isArray(parsed.selectedChoices) ? parsed.selectedChoices.join(', ') : '') || trimmed;
+                  const editsList = parsed.optionEdits && typeof parsed.optionEdits === 'object' ? Object.values(parsed.optionEdits).filter(Boolean).join(', ') : '';
+                  answerText = parsed.text || parsed.choice || (Array.isArray(parsed.selectedChoices) ? parsed.selectedChoices.join(', ') : '') || editsList || trimmed;
                 }
               } catch (e) {
                 answerText = trimmed;
@@ -1728,6 +1729,9 @@ export function resolveProgressiveStepSelections(
             if (list.length > 0) {
               return Array.from(new Set(list));
             }
+            if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+              return Object.values(parsed.optionEdits).map(v => String(v).trim()).filter(Boolean);
+            }
             if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
               return Object.keys(parsed.optionLabels).map(k => String(k).trim()).filter(Boolean);
             }
@@ -2371,6 +2375,12 @@ export function formatInterpolatedText(
                 if (Array.isArray(parsed.selectedChoices)) list.push(...parsed.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean));
                 if (list.length > 0) {
                   items = Array.from(new Set(list));
+                } else if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+                  const labelsMap = (parsed.optionLabels && typeof parsed.optionLabels === 'object') ? parsed.optionLabels : {};
+                  items = Object.values(parsed.optionEdits)
+                    .map(v => String(v).trim())
+                    .filter(Boolean)
+                    .map(v => labelsMap[v] ? `${v} (${labelsMap[v]})` : v);
                 } else if (parsed.optionLabels && typeof parsed.optionLabels === 'object' && Object.keys(parsed.optionLabels).length > 0) {
                   items = Object.entries(parsed.optionLabels)
                     .filter(([opt, lbl]) => Boolean(opt && lbl))
@@ -2899,6 +2909,9 @@ export function resolveStepVersionIndex(
             if (typeof parsed.text === 'string' && parsed.text) list.push(parsed.text);
             if (typeof parsed.answer === 'string' && parsed.answer) list.push(parsed.answer);
             if (list.length > 0) return Array.from(new Set(list));
+            if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+              return Object.values(parsed.optionEdits).map(s => String(s).trim()).filter(Boolean);
+            }
             if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
               return Object.keys(parsed.optionLabels).map(s => String(s).trim()).filter(Boolean);
             }
