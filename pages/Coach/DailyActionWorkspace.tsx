@@ -844,6 +844,27 @@ export default function DailyActionWorkspace({
     updateFieldForDay(dayNum, 'taskPollLabelOptions', allOpts);
   };
 
+  const handleAddPollLabelOption = (dayNum: number, index: number) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const allOpts = [...(dayContent.taskPollLabelOptions || [])];
+    while (allOpts.length <= index) allOpts.push(JSON.stringify(['', '', '', '']));
+    const currentLabels = getStepPollLabelOptions(dayContent, index, false);
+    currentLabels.push('');
+    allOpts[index] = JSON.stringify(currentLabels);
+    updateFieldForDay(dayNum, 'taskPollLabelOptions', allOpts);
+  };
+
+  const handleRemovePollLabelOption = (dayNum: number, index: number, labelIndex: number) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const allOpts = [...(dayContent.taskPollLabelOptions || [])];
+    while (allOpts.length <= index) allOpts.push(JSON.stringify(['', '', '', '']));
+    const currentLabels = getStepPollLabelOptions(dayContent, index, false);
+    if (currentLabels.length <= 4) return;
+    currentLabels.splice(labelIndex, 1);
+    allOpts[index] = JSON.stringify(currentLabels);
+    updateFieldForDay(dayNum, 'taskPollLabelOptions', allOpts);
+  };
+
   const handleToggleStepMetadata = (dayNum: number, index: number) => {
     const dayContent = getDailyContentForDay(dayNum);
     const metaArr = [...(dayContent.taskMetadataEnabled || [])];
@@ -3528,22 +3549,52 @@ export default function DailyActionWorkspace({
 
                         {dayContent.taskPollLabelEnabled?.[activeIdx] && (
                           <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-xl p-2.5 space-y-2 animate-fade-in mb-2">
-                            <span className="text-[11px] font-bold text-emerald-900 block">
-                              Classification Labels (4 options shown horizontally below each poll option)
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-emerald-900 block">
+                                Classification Labels (shown horizontally below each poll option)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedDay(dayNum);
+                                  handleAddPollLabelOption(dayNum, activeIdx);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black transition-all shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+                                title="Add more label"
+                                aria-label="Add more label"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add Label</span>
+                              </button>
+                            </div>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                              {getStepPollLabelOptions(dayContent, activeIdx, false).map((lblVal, lblIdx) => (
-                                <input
-                                  key={lblIdx}
-                                  type="text"
-                                  value={lblVal}
-                                  onChange={(e) => {
-                                    setSelectedDay(dayNum);
-                                    handleTaskPollLabelOptionChange(dayNum, activeIdx, lblIdx, e.target.value);
-                                  }}
-                                  placeholder={`Label ${lblIdx + 1}`}
-                                  className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all"
-                                />
+                              {getStepPollLabelOptions(dayContent, activeIdx, false).map((lblVal, lblIdx, allLbls) => (
+                                <div key={lblIdx} className="relative flex items-center">
+                                  <input
+                                    type="text"
+                                    value={lblVal}
+                                    onChange={(e) => {
+                                      setSelectedDay(dayNum);
+                                      handleTaskPollLabelOptionChange(dayNum, activeIdx, lblIdx, e.target.value);
+                                    }}
+                                    placeholder={`Label ${lblIdx + 1}`}
+                                    className={`w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all ${allLbls.length > 4 && lblIdx >= 4 ? 'pr-6' : ''}`}
+                                  />
+                                  {allLbls.length > 4 && lblIdx >= 4 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedDay(dayNum);
+                                        handleRemovePollLabelOption(dayNum, activeIdx, lblIdx);
+                                      }}
+                                      className="absolute right-1 p-0.5 text-gray-400 hover:text-red-500 rounded transition-colors cursor-pointer"
+                                      title="Remove label"
+                                      aria-label={`Remove Label ${lblIdx + 1}`}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  )}
+                                </div>
                               ))}
                             </div>
                           </div>

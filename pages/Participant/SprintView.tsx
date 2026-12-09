@@ -25,7 +25,7 @@ import { toast } from "sonner";
 import { db } from "../../services/firebase";
 import FormattedText from "../../components/FormattedText";
 import PagedSprintDescription from "../../components/PagedSprintDescription";
-import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
+import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
 import CustomSelect from "../../components/CustomSelect";
 import LocalLogo from "../../components/LocalLogo";
 import SprintCompletionModal from "../../components/SprintCompletionModal";
@@ -2528,18 +2528,38 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
   }, [taskInputs, activeTaskIndex, dayContent]);
 
-  const getLinkedTagsForStep = (stepIndex: number, overrideInputs?: string[]): string[] => {
-    if (!dayContent) return [];
+  const getLinkedTagsForStep = (
+    stepIndex: number,
+    overrideInputs?: string[],
+    visited?: Set<string>,
+    overrideDayContent?: any
+  ): string[] => {
+    const dc = overrideDayContent || dayContent;
+    if (!dc) return [];
 
-    const activeInputs = overrideInputs || taskInputs;
-    const targetStepType = getStepInputType(dayContent, stepIndex, activeInputs, sprint?.dailyContent, enrollment?.progress);
-    if (targetStepType === "none" || targetStepType === "mark" || targetStepType === "note") {
+    const dcDay = Number(dc.day || viewingDay || 1);
+    const visitKey = `${dcDay}:${stepIndex}`;
+    const nextVisited = visited ? new Set(visited) : new Set<string>();
+    if (nextVisited.has(visitKey)) return [];
+    nextVisited.add(visitKey);
+
+    const activeInputs =
+      overrideDayContent && dcDay !== Number(dayContent?.day || viewingDay || 1)
+        ? (enrollment?.progress?.find((p) => Number(p.day) === dcDay)?.answers || [])
+        : (overrideInputs || taskInputs);
+    const targetStepType = getStepInputType(dc, stepIndex, activeInputs, sprint?.dailyContent, enrollment?.progress);
+    if (!overrideDayContent && (targetStepType === "none" || targetStepType === "mark" || targetStepType === "note")) {
       return [];
     }
 
     const allTags: string[] = [];
 
-    const parseAnswerValues = (val: any, srcType: string): string[] => {
+    const parseAnswerValues = (
+      val: any,
+      srcType: string,
+      srcDc?: any,
+      srcStepIdx?: number
+    ): string[] => {
       if (!val) return [];
       const res: string[] = [];
       if (typeof val === 'string') {
@@ -2557,13 +2577,29 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           try {
             const parsed = JSON.parse(trimmed);
             if (parsed && typeof parsed === 'object') {
-              if (typeof parsed.choice === 'string' && parsed.choice) res.push(parsed.choice.trim());
-              if (Array.isArray(parsed.choices)) res.push(...parsed.choices.map((c: any) => String(c).trim()).filter(Boolean));
-              if (Array.isArray(parsed.selectedChoices)) res.push(...parsed.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean));
-              if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
-              if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
-              if (res.length > 0) return Array.from(new Set(res));
+              const isEditOnlyPoll = Boolean(
+                srcDc &&
+                typeof srcStepIdx === 'number' &&
+                srcDc.taskPollEditable?.[srcStepIdx]
+              );
+              if (!isEditOnlyPoll) {
+                if (typeof parsed.choice === 'string' && parsed.choice) res.push(parsed.choice.trim());
+                if (Array.isArray(parsed.choices)) res.push(...parsed.choices.map((c: any) => String(c).trim()).filter(Boolean));
+                if (Array.isArray(parsed.selectedChoices)) res.push(...parsed.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean));
+                if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
+                if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
+                if (res.length > 0) return Array.from(new Set(res));
+              }
               if (parsed.optionEdits && typeof parsed.optionEdits === 'object' && Object.keys(parsed.optionEdits).length > 0) {
+                if (srcDc && typeof srcStepIdx === 'number') {
+                  const editsMap = parsed.optionEdits as Record<string, string>;
+                  const upstream = getLinkedTagsForStep(srcStepIdx, undefined, nextVisited, srcDc);
+                  const configured = getAllStepPollOptions(srcDc, srcStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
+                  const merged = Array.from(new Set([...upstream, ...configured])).filter(Boolean);
+                  if (merged.length > 0) {
+                    return merged.map((opt) => (editsMap[opt] || opt).trim()).filter(Boolean);
+                  }
+                }
                 return Object.values(parsed.optionEdits).map((s: any) => String(s).trim()).filter(Boolean);
               }
               if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
@@ -2585,19 +2621,19 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     };
 
     // 1. Check if taskLinkedSources has explicit links
-    if (Array.isArray(dayContent.taskLinkedSources?.[stepIndex]) && dayContent.taskLinkedSources[stepIndex].length > 0) {
-      const sources = dayContent.taskLinkedSources[stepIndex];
-      sources.forEach(srcIndex => {
+    if (Array.isArray(dc.taskLinkedSources?.[stepIndex]) && dc.taskLinkedSources[stepIndex].length > 0) {
+      const sources = dc.taskLinkedSources[stepIndex];
+      sources.forEach((srcIndex: number) => {
         if (typeof srcIndex !== 'number') return;
         if (srcIndex >= 0) {
-          const rawSrcType = dayContent.taskInputTypes?.[srcIndex];
-          const srcType = getStepInputType(dayContent, srcIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
+          const rawSrcType = dc.taskInputTypes?.[srcIndex];
+          const srcType = getStepInputType(dc, srcIndex, activeInputs, sprint?.dailyContent, enrollment?.progress);
           if (isStepOrSubStepPoll(rawSrcType) || srcType === "poll" || srcType === "tags" || srcType.includes("tags") || srcType === "dual") {
-            const val = (activeInputs && activeInputs[srcIndex]) || enrollment?.progress?.find((p: any) => Number(p.day) === Number(dayContent.day || 1))?.answers?.[srcIndex];
+            const val = (activeInputs && activeInputs[srcIndex]) || enrollment?.progress?.find((p: any) => Number(p.day) === dcDay)?.answers?.[srcIndex];
             if (val) {
-              allTags.push(...parseAnswerValues(val, srcType));
+              allTags.push(...parseAnswerValues(val, srcType, dc, srcIndex));
             } else {
-              const configuredOpts = getAllStepPollOptions(dayContent, srcIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
+              const configuredOpts = getAllStepPollOptions(dc, srcIndex, activeInputs, sprint?.dailyContent, enrollment?.progress);
               if (configuredOpts.length > 0) {
                 allTags.push(...configuredOpts);
               }
@@ -2608,21 +2644,21 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           const absVal = Math.abs(srcIndex);
           const targetDay = Math.floor(absVal / 100);
           const targetStepIdx = absVal % 100;
-          
+
           const targetProgress = enrollment?.progress?.find((p) => Number(p.day) === targetDay);
           const targetDayContent = Array.isArray(sprint?.dailyContent)
-            ? sprint.dailyContent.find((dc) => Number(dc.day) === targetDay)
+            ? sprint.dailyContent.find((ddc) => Number(ddc.day) === targetDay)
             : undefined;
-            
+
           if (targetDayContent) {
             const rawTargetType = targetDayContent.taskInputTypes?.[targetStepIdx];
-            const targetType = getStepInputType(targetDayContent, targetStepIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+            const targetType = getStepInputType(targetDayContent, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
             if (isStepOrSubStepPoll(rawTargetType) || targetType === "poll" || targetType === "tags" || targetType.includes("tags") || targetType === "dual") {
               const val = targetProgress?.answers?.[targetStepIdx];
               if (val) {
-                allTags.push(...parseAnswerValues(val, targetType));
+                allTags.push(...parseAnswerValues(val, targetType, targetDayContent, targetStepIdx));
               } else {
-                const configuredOpts = getAllStepPollOptions(targetDayContent, targetStepIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+                const configuredOpts = getAllStepPollOptions(targetDayContent, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
                 if (configuredOpts.length > 0) {
                   allTags.push(...configuredOpts);
                 }
@@ -2637,18 +2673,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     // 2. Check taskPollOptionLinks (e.g. "Step 2" or "step1:poll 1")
-    const pollLinkRaw = dayContent.taskPollOptionLinks?.[stepIndex];
+    const pollLinkRaw = dc.taskPollOptionLinks?.[stepIndex];
     if (pollLinkRaw) {
       const pollLinkInfo = parsePollLinkInfo(pollLinkRaw);
       if (pollLinkInfo && pollLinkInfo.targetPollIdx >= 0) {
         const tIdx = pollLinkInfo.targetPollIdx;
-        const rawSrcType = dayContent.taskInputTypes?.[tIdx];
-        const srcType = getStepInputType(dayContent, tIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
-        const val = (activeInputs && activeInputs[tIdx]) || enrollment?.progress?.find((p: any) => Number(p.day) === Number(dayContent.day || 1))?.answers?.[tIdx];
+        const srcType = getStepInputType(dc, tIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
+        const val = (activeInputs && activeInputs[tIdx]) || enrollment?.progress?.find((p: any) => Number(p.day) === dcDay)?.answers?.[tIdx];
         if (val) {
-          allTags.push(...parseAnswerValues(val, srcType));
+          allTags.push(...parseAnswerValues(val, srcType, dc, tIdx));
         } else {
-          const configuredOpts = getAllStepPollOptions(dayContent, tIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
+          const configuredOpts = getAllStepPollOptions(dc, tIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
           if (configuredOpts.length > 0) {
             if (pollLinkInfo.optNum !== undefined && configuredOpts[pollLinkInfo.optNum - 1]) {
               allTags.push(configuredOpts[pollLinkInfo.optNum - 1]);
@@ -2664,16 +2699,16 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     // 3. Check taskLinkedToNext (if previous step was explicitly linked to feed into this step)
-    if (stepIndex > 0 && dayContent.taskLinkedToNext?.[stepIndex - 1] === true) {
+    if (stepIndex > 0 && dc.taskLinkedToNext?.[stepIndex - 1] === true) {
       const prevIdx = stepIndex - 1;
-      const rawSrcType = dayContent.taskInputTypes?.[prevIdx];
-      const srcType = getStepInputType(dayContent, prevIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
+      const rawSrcType = dc.taskInputTypes?.[prevIdx];
+      const srcType = getStepInputType(dc, prevIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
       if (isStepOrSubStepPoll(rawSrcType) || srcType === "poll" || srcType === "tags" || srcType.includes("tags") || srcType === "dual") {
-        const val = (activeInputs && activeInputs[prevIdx]) || enrollment?.progress?.find((p: any) => Number(p.day) === Number(dayContent.day || 1))?.answers?.[prevIdx];
+        const val = (activeInputs && activeInputs[prevIdx]) || enrollment?.progress?.find((p: any) => Number(p.day) === dcDay)?.answers?.[prevIdx];
         if (val) {
-          allTags.push(...parseAnswerValues(val, srcType));
+          allTags.push(...parseAnswerValues(val, srcType, dc, prevIdx));
         } else {
-          const configuredOpts = getAllStepPollOptions(dayContent, prevIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+          const configuredOpts = getAllStepPollOptions(dc, prevIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
           if (configuredOpts.length > 0) {
             allTags.push(...configuredOpts);
           }
@@ -2685,26 +2720,24 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     // 4. Check explicit placeholders configured directly inside taskPollOptions (e.g. ["{Step 2}", "Option A"] or "{D1 Step 2}")
-    const pollOptsRaw = dayContent.taskPollOptions?.[stepIndex];
+    const pollOptsRaw = dc.taskPollOptions?.[stepIndex];
     if (typeof pollOptsRaw === 'string' && /\{[^{}]+\}/.test(pollOptsRaw)) {
-      const currentDay = Number(dayContent.day || 1);
       const regex = /\{(?:\s*[dDmM](?:ay|ove)?\s*(\d+)\s+)?\s*[sS]?tep\s*(\d+)?(?:\s*[oO][pP]\s*(\d+))?(?:\s*(list|normal|hide|sentence|disconnect|main|h|s|l|n|d|m))?\}/gi;
       let match: RegExpExecArray | null;
       let lastStepNum = 1;
       while ((match = regex.exec(pollOptsRaw)) !== null) {
-        const dNum = match[1] ? parseInt(match[1], 10) : currentDay;
+        const dNum = match[1] ? parseInt(match[1], 10) : dcDay;
         const sNum = match[2] ? parseInt(match[2], 10) : lastStepNum;
         if (match[2]) lastStepNum = sNum;
         const targetStepIdx = sNum - 1;
-        
-        if (dNum === currentDay) {
-          const rawSrcType = dayContent.taskInputTypes?.[targetStepIdx];
-          const srcType = getStepInputType(dayContent, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
+
+        if (dNum === dcDay) {
+          const srcType = getStepInputType(dc, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
           const val = (activeInputs && activeInputs[targetStepIdx]) || enrollment?.progress?.find((p: any) => Number(p.day) === dNum)?.answers?.[targetStepIdx];
           if (val) {
-            allTags.push(...parseAnswerValues(val, srcType));
+            allTags.push(...parseAnswerValues(val, srcType, dc, targetStepIdx));
           } else {
-            const configuredOpts = getAllStepPollOptions(dayContent, targetStepIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+            const configuredOpts = getAllStepPollOptions(dc, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
             if (configuredOpts.length > 0) {
               allTags.push(...configuredOpts);
             }
@@ -2712,16 +2745,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         } else {
           const targetProgress = enrollment?.progress?.find((p: any) => Number(p.day) === dNum);
           const targetDayContent = Array.isArray(sprint?.dailyContent)
-            ? sprint.dailyContent.find((dc: any) => Number(dc.day) === dNum)
+            ? sprint.dailyContent.find((ddc: any) => Number(ddc.day) === dNum)
             : undefined;
           if (targetDayContent) {
-            const rawTargetType = targetDayContent.taskInputTypes?.[targetStepIdx];
-            const targetType = getStepInputType(targetDayContent, targetStepIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+            const targetType = getStepInputType(targetDayContent, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
             const val = targetProgress?.answers?.[targetStepIdx];
             if (val) {
-              allTags.push(...parseAnswerValues(val, targetType));
+              allTags.push(...parseAnswerValues(val, targetType, targetDayContent, targetStepIdx));
             } else {
-              const configuredOpts = getAllStepPollOptions(targetDayContent, targetStepIdx, taskInputs, sprint?.dailyContent, enrollment?.progress);
+              const configuredOpts = getAllStepPollOptions(targetDayContent, targetStepIdx, activeInputs, sprint?.dailyContent, enrollment?.progress);
               if (configuredOpts.length > 0) {
                 allTags.push(...configuredOpts);
               }
@@ -2735,6 +2767,191 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     return [];
+  };
+
+  const propagatePollEditToLinkedSources = (
+    pollStepIndex: number,
+    oldText: string,
+    newText: string,
+    originalRawKey?: string
+  ) => {
+    if (!dayContent) return;
+    const currentDayNum = Number(dayContent.day || viewingDay || 1);
+
+    const getDayDc = (dayNum: number) =>
+      dayNum === currentDayNum
+        ? dayContent
+        : Array.isArray(sprint?.dailyContent)
+          ? sprint.dailyContent.find((dc: any) => Number(dc.day) === dayNum)
+          : undefined;
+
+    const getDirectSources = (dc: any, sIdx: number): Array<{ day: number; stepIdx: number }> => {
+      if (!dc) return [];
+      const dcDay = Number(dc.day || currentDayNum);
+      const targets: Array<{ day: number; stepIdx: number }> = [];
+
+      if (Array.isArray(dc.taskLinkedSources?.[sIdx])) {
+        dc.taskLinkedSources[sIdx].forEach((srcIndex: number) => {
+          if (typeof srcIndex !== 'number') return;
+          if (srcIndex >= 0) {
+            targets.push({ day: dcDay, stepIdx: srcIndex });
+          } else {
+            const absVal = Math.abs(srcIndex);
+            targets.push({ day: Math.floor(absVal / 100), stepIdx: absVal % 100 });
+          }
+        });
+      }
+
+      const pollLinkRaw = dc.taskPollOptionLinks?.[sIdx];
+      if (pollLinkRaw) {
+        const info = parsePollLinkInfo(pollLinkRaw);
+        if (info && info.targetPollIdx >= 0) {
+          targets.push({ day: dcDay, stepIdx: info.targetPollIdx });
+        }
+      }
+
+      if (sIdx > 0 && dc.taskLinkedToNext?.[sIdx - 1] === true) {
+        targets.push({ day: dcDay, stepIdx: sIdx - 1 });
+      }
+
+      const pollOptsRaw = dc.taskPollOptions?.[sIdx];
+      if (typeof pollOptsRaw === 'string' && /\{[^{}]+\}/.test(pollOptsRaw)) {
+        const regex = /\{(?:\s*[dDmM](?:ay|ove)?\s*(\d+)\s+)?\s*[sS]?tep\s*(\d+)?(?:\s*[oO][pP]\s*(\d+))?(?:\s*(list|normal|hide|sentence|disconnect|main|h|s|l|n|d|m))?\}/gi;
+        let match: RegExpExecArray | null;
+        let lastStepNum = 1;
+        while ((match = regex.exec(pollOptsRaw)) !== null) {
+          const dNum = match[1] ? parseInt(match[1], 10) : dcDay;
+          const sNum = match[2] ? parseInt(match[2], 10) : lastStepNum;
+          if (match[2]) lastStepNum = sNum;
+          if (sNum >= 1) {
+            targets.push({ day: dNum, stepIdx: sNum - 1 });
+          }
+        }
+      }
+
+      return targets;
+    };
+
+    const tryReplaceVal = (curVal: string | undefined): string | null => {
+      let updated = replaceOptionInLinkedSourceAnswer(curVal, oldText, newText);
+      if (updated === null && originalRawKey && originalRawKey !== oldText) {
+        updated = replaceOptionInLinkedSourceAnswer(curVal, originalRawKey, newText);
+      }
+      return updated;
+    };
+
+    // BFS upstream through all linked sources (supports chained tag -> edit poll -> edit poll)
+    const visited = new Set<string>([`${currentDayNum}:${pollStepIndex}`]);
+    const queue: Array<{ day: number; stepIdx: number }> = [{ day: currentDayNum, stepIdx: pollStepIndex }];
+    const upstreamTargets: Array<{ day: number; stepIdx: number }> = [];
+
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      const currDc = getDayDc(curr.day);
+      const directSources = getDirectSources(currDc, curr.stepIdx);
+      for (const target of directSources) {
+        if (target.stepIdx < 0) continue;
+        const key = `${target.day}:${target.stepIdx}`;
+        if (!visited.has(key)) {
+          visited.add(key);
+          upstreamTargets.push(target);
+          queue.push(target);
+        }
+      }
+    }
+
+    if (upstreamTargets.length === 0) return;
+
+    const sameDayIndices = new Set<number>(
+      upstreamTargets.filter((t) => t.day === currentDayNum).map((t) => t.stepIdx)
+    );
+
+    // Also keep any same-day steps that link to the edited poll or updated source steps in sync
+    const stepCount = Math.max(
+      dayContent.taskPrompts?.length || 0,
+      dayContent.taskInputTypes?.length || 0,
+      taskInputs.length
+    );
+    for (let k = 0; k < stepCount; k++) {
+      if (k === pollStepIndex || sameDayIndices.has(k)) continue;
+      const srcs = getDirectSources(dayContent, k);
+      if (srcs.some((s) => (s.day === currentDayNum && (s.stepIdx === pollStepIndex || sameDayIndices.has(s.stepIdx))) || upstreamTargets.some((u) => u.day === s.day && u.stepIdx === s.stepIdx))) {
+        sameDayIndices.add(k);
+      }
+    }
+
+    if (sameDayIndices.size > 0) {
+      setTaskInputs((prev) => {
+        let changed = false;
+        const next = [...prev];
+        sameDayIndices.forEach((idx) => {
+          const updated = tryReplaceVal(next[idx]);
+          if (updated !== null && updated !== next[idx]) {
+            next[idx] = updated;
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    }
+
+    // Update cross-day linked source answers in enrollment.progress and persist immediately
+    const crossDayByDay = new Map<number, Set<number>>();
+    upstreamTargets.forEach((t) => {
+      if (t.day !== currentDayNum) {
+        if (!crossDayByDay.has(t.day)) crossDayByDay.set(t.day, new Set());
+        crossDayByDay.get(t.day)!.add(t.stepIdx);
+      }
+    });
+
+    if (crossDayByDay.size > 0 && enrollment) {
+      let didCrossDayChange = false;
+      const nextProgress = (enrollment.progress || []).map((p: any) => {
+        const pDay = Number(p.day);
+        const stepSet = crossDayByDay.get(pDay);
+        if (!stepSet || !Array.isArray(p.answers)) return p;
+        let pChanged = false;
+        const nextAnswers = [...p.answers];
+        stepSet.forEach((sIdx) => {
+          const updated = tryReplaceVal(nextAnswers[sIdx]);
+          if (updated !== null && updated !== nextAnswers[sIdx]) {
+            nextAnswers[sIdx] = updated;
+            pChanged = true;
+          }
+        });
+        if (!pChanged) return p;
+        didCrossDayChange = true;
+        return {
+          ...p,
+          answers: nextAnswers,
+          submission: nextAnswers.map((a: any) => a || "").join(" | "),
+        };
+      });
+
+      if (didCrossDayChange) {
+        const updatedEnrollment = {
+          ...enrollment,
+          progress: nextProgress,
+        };
+        setEnrollment(updatedEnrollment);
+        if (isPreview) {
+          try {
+            sessionStorage.setItem(
+              `vectorise_preview_enrollment_${previewSprintId || sprint?.id}`,
+              safeJSONStringify(updatedEnrollment)
+            );
+          } catch (e) {}
+        } else if (!isCoachReview && user) {
+          const enrollmentRef = doc(db, "users", enrollment.user_id, "enrollments", enrollment.id);
+          updateDoc(enrollmentRef, {
+            progress: nextProgress,
+            last_activity_at: new Date().toISOString(),
+          }).catch((err) => {
+            console.error("Failed to sync edited tag to cross-day source:", err);
+          });
+        }
+      }
+    }
   };
 
   const getPreviousDayTags = (): string[] => {
@@ -6168,9 +6385,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           pollOptions={pollOptions}
                                           value={taskInputs[i] || ""}
                                           onChange={(newVal) => {
-                                            const newInputs = [...taskInputs];
-                                            newInputs[i] = newVal;
-                                            setTaskInputs(newInputs);
+                                            setTaskInputs((prev) => {
+                                              const next = [...prev];
+                                              next[i] = newVal;
+                                              return next;
+                                            });
+                                          }}
+                                          onOptionEdit={(oldText, newText, origKey) => {
+                                            propagatePollEditToLinkedSources(i, oldText, newText, origKey);
                                           }}
                                           isMultiSelect={!!dayContent.taskPollMultiSelect?.[i]}
                                           isArrange={!!dayContent.taskPollArrange?.[i]}
@@ -7142,9 +7364,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                     pollOptions={pollOpts}
                                     value={taskInputs[0] || ""}
                                     onChange={(newVal) => {
-                                      const newInputs = [...taskInputs];
-                                      newInputs[0] = newVal;
-                                      setTaskInputs(newInputs);
+                                      setTaskInputs((prev) => {
+                                        const next = [...prev];
+                                        next[0] = newVal;
+                                        return next;
+                                      });
+                                    }}
+                                    onOptionEdit={(oldText, newText, origKey) => {
+                                      propagatePollEditToLinkedSources(0, oldText, newText, origKey);
                                     }}
                                     isMultiSelect={!!dayContent?.taskPollMultiSelect?.[0]}
                                     isArrange={!!dayContent?.taskPollArrange?.[0]}

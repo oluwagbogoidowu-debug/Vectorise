@@ -7,6 +7,7 @@ export interface PollStepInputProps {
   pollOptions: string[];
   value: string;
   onChange: (newValue: string) => void;
+  onOptionEdit?: (oldText: string, newText: string, originalRawKey: string) => void;
   isMultiSelect?: boolean;
   isArrange?: boolean;
   isEditable?: boolean;
@@ -20,6 +21,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   pollOptions: initialPollOptions,
   value,
   onChange,
+  onOptionEdit,
   isMultiSelect = false,
   isArrange = false,
   isEditable = false,
@@ -31,7 +33,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState<string>('');
 
-  const activeLabels = (labelOptions || []).map(l => String(l || '').trim()).filter(Boolean).slice(0, 4);
+  const activeLabels = (labelOptions || []).map(l => String(l || '').trim()).filter(Boolean);
   const hasLabels = Boolean(isLabelEnabled && activeLabels.length > 0);
 
   // Parse raw input state cleanly
@@ -193,11 +195,16 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
     setEditingIndex(null);
     if (!trimmed || trimmed === item.displayOpt) return;
 
+    const existingOrigKey = Object.keys(optionEdits).find(
+      (k) => optionEdits[k] === item.displayOpt || k === item.rawOpt
+    );
+    const baseOrigKey = existingOrigKey || item.rawOpt;
+
     const nextEdits = { ...optionEdits };
-    if (trimmed === item.rawOpt) {
-      delete nextEdits[item.rawOpt];
+    if (trimmed === baseOrigKey && !onOptionEdit) {
+      delete nextEdits[baseOrigKey];
     } else {
-      nextEdits[item.rawOpt] = trimmed;
+      nextEdits[baseOrigKey] = trimmed;
     }
 
     const nextSelected = isEditable
@@ -213,6 +220,9 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
       delete nextLabels[item.rawOpt];
     }
 
+    if (onOptionEdit) {
+      onOptionEdit(item.displayOpt, trimmed, baseOrigKey);
+    }
     emitState(nextSelected, nextLabels, nextEdits);
   };
 
@@ -287,7 +297,9 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
               : (singleSelected === item.displayOpt || singleSelected === item.rawOpt || selectedOpts.includes(item.displayOpt));
           const isCurrentlyEditing = editingIndex === optIndex;
           const assignedLabel = optionLabels[item.displayOpt] || optionLabels[item.rawOpt] || '';
-          const isEditedItem = item.displayOpt !== item.rawOpt;
+          const isEditedItem =
+            item.displayOpt !== item.rawOpt ||
+            Object.values(optionEdits).includes(item.displayOpt);
 
           return (
             <div key={optIndex} className="w-full">

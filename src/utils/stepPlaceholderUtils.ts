@@ -1041,6 +1041,167 @@ export function serializeDualInputState(state: {
 }
 
 /**
+ * Replaces an edited option/tag value inside a stored source step answer (JSON array,
+ * DualInputState JSON object, key-value JSON object, comma-separated, pipe-separated, or plain string).
+ * Returns the updated answer string, or null if no match was found/changed.
+ */
+export function replaceOptionInLinkedSourceAnswer(
+  rawVal: string | undefined | null,
+  oldText: string,
+  newText: string
+): string | null {
+  if (!rawVal || typeof rawVal !== 'string') return null;
+  const trimmed = rawVal.trim();
+  const cleanOld = oldText.trim();
+  const cleanNew = newText.trim();
+  if (!trimmed || !cleanOld || !cleanNew || cleanOld === cleanNew) return null;
+
+  const isMatch = (candidate: any): boolean => {
+    if (typeof candidate !== 'string' && typeof candidate !== 'number') return false;
+    const norm = String(candidate).trim();
+    return norm === cleanOld || norm.toLowerCase() === cleanOld.toLowerCase();
+  };
+
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        let changed = false;
+        const nextArr = parsed.map((item) => {
+          if (isMatch(item)) {
+            changed = true;
+            return cleanNew;
+          }
+          return typeof item === 'string' ? item.trim() : String(item || '').trim();
+        });
+        if (!changed) return null;
+        return JSON.stringify(Array.from(new Set(nextArr)).filter(Boolean));
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        let changed = false;
+        const isDualObj =
+          'choice' in parsed ||
+          'choices' in parsed ||
+          'selectedChoices' in parsed ||
+          'optionLabels' in parsed ||
+          'optionEdits' in parsed;
+
+        if (isDualObj) {
+          const next = { ...parsed };
+          if (typeof next.choice === 'string' && isMatch(next.choice)) {
+            next.choice = cleanNew;
+            changed = true;
+          }
+          if (Array.isArray(next.choices)) {
+            const mapped = next.choices.map((c: any) => {
+              if (isMatch(c)) {
+                changed = true;
+                return cleanNew;
+              }
+              return String(c || '').trim();
+            });
+            next.choices = Array.from(new Set(mapped)).filter(Boolean);
+          }
+          if (Array.isArray(next.selectedChoices)) {
+            const mapped = next.selectedChoices.map((c: any) => {
+              if (isMatch(c)) {
+                changed = true;
+                return cleanNew;
+              }
+              return String(c || '').trim();
+            });
+            next.selectedChoices = Array.from(new Set(mapped)).filter(Boolean);
+          }
+          if (typeof next.text === 'string' && isMatch(next.text)) {
+            next.text = cleanNew;
+            changed = true;
+          }
+          if (next.optionLabels && typeof next.optionLabels === 'object') {
+            const nextLabels: Record<string, string> = {};
+            Object.entries(next.optionLabels).forEach(([k, v]) => {
+              if (isMatch(k)) {
+                nextLabels[cleanNew] = String(v);
+                changed = true;
+              } else {
+                nextLabels[k] = String(v);
+              }
+            });
+            next.optionLabels = nextLabels;
+          }
+          if (next.optionEdits && typeof next.optionEdits === 'object') {
+            const nextEdits: Record<string, string> = {};
+            Object.entries(next.optionEdits).forEach(([k, v]) => {
+              if (isMatch(v)) {
+                nextEdits[k] = cleanNew;
+                changed = true;
+              } else {
+                nextEdits[k] = String(v);
+              }
+            });
+            next.optionEdits = nextEdits;
+          }
+          return changed ? JSON.stringify(next) : null;
+        }
+
+        // Key-value map (e.g. linked-text / multi-text JSON)
+        const nextMap: Record<string, any> = {};
+        Object.entries(parsed).forEach(([k, v]) => {
+          const nextKey = isMatch(k) ? cleanNew : k;
+          if (nextKey !== k) changed = true;
+          if (typeof v === 'string' && isMatch(v)) {
+            nextMap[nextKey] = cleanNew;
+            changed = true;
+          } else {
+            nextMap[nextKey] = v;
+          }
+        });
+        return changed ? JSON.stringify(nextMap) : null;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  if (trimmed.includes(' | ')) {
+    let changed = false;
+    const parts = trimmed.split(' | ').map((p) => {
+      if (isMatch(p)) {
+        changed = true;
+        return cleanNew;
+      }
+      return p.trim();
+    });
+    return changed ? parts.filter(Boolean).join(' | ') : null;
+  }
+
+  if (trimmed.includes(',') && !isMatch(trimmed)) {
+    let changed = false;
+    const parts = trimmed.split(',').map((p) => {
+      if (isMatch(p)) {
+        changed = true;
+        return cleanNew;
+      }
+      return p.trim();
+    });
+    return changed ? Array.from(new Set(parts)).filter(Boolean).join(', ') : null;
+  }
+
+  if (isMatch(trimmed)) {
+    return cleanNew;
+  }
+
+  return null;
+}
+
+/**
  * Checks if 'main' mode is active for a specific action step.
  * Main is active if ANY version/prompt of this step contains a placeholder in 'main' mode
  * (e.g. {M1 Step 7 main}, {Step 1 main}, {M1 Step 1 Op1 m}, {D1 Step 7 main}, etc.).
@@ -2736,7 +2897,7 @@ export function getAllStepPollOptions(
 }
 
 /**
- * Extracts the 4-slot classification label array (as raw strings) for a poll step.
+ * Extracts the classification label array (minimum 4 slots by default, expandable via +) for a poll step.
  * Pass `onlyNonEmpty = true` when rendering participant selection buttons.
  */
 export function getStepPollLabelOptions(
@@ -2757,7 +2918,6 @@ export function getStepPollLabelOptions(
     } catch (e) {}
   }
   while (labels.length < 4) labels.push('');
-  labels = labels.slice(0, 4);
   return onlyNonEmpty ? labels.map(l => l.trim()).filter(Boolean) : labels;
 }
 

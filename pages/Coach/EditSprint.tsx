@@ -2248,6 +2248,59 @@ const EditSprint: React.FC = () => {
     setSaveStatus('idle');
   };
 
+  const handleAddPollLabelOption = (promptIndex: number) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const existingArr = Array.isArray(updatedDailyContent[existingContentIndex].taskPollLabelOptions)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollLabelOptions || [])]
+            : [];
+        while (existingArr.length <= promptIndex) {
+            existingArr.push(JSON.stringify(['', '', '', '']));
+        }
+        const currentLabels = getStepPollLabelOptions(updatedDailyContent[existingContentIndex], promptIndex, false);
+        currentLabels.push('');
+        existingArr[promptIndex] = JSON.stringify(currentLabels);
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollLabelOptions: existingArr
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
+  const handleRemovePollLabelOption = (promptIndex: number, labelIndex: number) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const existingArr = Array.isArray(updatedDailyContent[existingContentIndex].taskPollLabelOptions)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollLabelOptions || [])]
+            : [];
+        const currentLabels = getStepPollLabelOptions(updatedDailyContent[existingContentIndex], promptIndex, false);
+        if (currentLabels.length <= 4) return prev;
+        currentLabels.splice(labelIndex, 1);
+        while (existingArr.length <= promptIndex) {
+            existingArr.push(JSON.stringify(['', '', '', '']));
+        }
+        existingArr[promptIndex] = JSON.stringify(currentLabels);
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollLabelOptions: existingArr
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
   const handleToggleSpread = (index: number) => {
     setSprint(prev => {
         if (!prev) return null;
@@ -6648,19 +6701,41 @@ const EditSprint: React.FC = () => {
                                                         <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-xl p-3 space-y-2 animate-fade-in">
                                                             <div className="flex items-center justify-between gap-2">
                                                                 <span className="text-[11px] font-bold text-emerald-900">
-                                                                    Classification Labels (4 options shown horizontally below each poll option)
+                                                                    Classification Labels (shown horizontally below each poll option)
                                                                 </span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleAddPollLabelOption(index)}
+                                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black transition-all shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+                                                                    title="Add more label"
+                                                                    aria-label="Add more label"
+                                                                >
+                                                                    <Plus className="w-3 h-3" />
+                                                                    <span>Add Label</span>
+                                                                </button>
                                                             </div>
                                                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                                                {getStepPollLabelOptions(currentContent, index, false).map((lblVal, lblIdx) => (
-                                                                    <input
-                                                                        key={lblIdx}
-                                                                        type="text"
-                                                                        value={lblVal}
-                                                                        onChange={(e) => handleTaskPollLabelOptionChange(index, lblIdx, e.target.value)}
-                                                                        placeholder={`Label ${lblIdx + 1}`}
-                                                                        className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all"
-                                                                    />
+                                                                {getStepPollLabelOptions(currentContent, index, false).map((lblVal, lblIdx, allLbls) => (
+                                                                    <div key={lblIdx} className="relative flex items-center">
+                                                                        <input
+                                                                            type="text"
+                                                                            value={lblVal}
+                                                                            onChange={(e) => handleTaskPollLabelOptionChange(index, lblIdx, e.target.value)}
+                                                                            placeholder={`Label ${lblIdx + 1}`}
+                                                                            className={`w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all ${allLbls.length > 4 && lblIdx >= 4 ? 'pr-7' : ''}`}
+                                                                        />
+                                                                        {allLbls.length > 4 && lblIdx >= 4 && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleRemovePollLabelOption(index, lblIdx)}
+                                                                                className="absolute right-1.5 p-0.5 text-gray-400 hover:text-red-500 rounded transition-colors cursor-pointer"
+                                                                                title="Remove label"
+                                                                                aria-label={`Remove Label ${lblIdx + 1}`}
+                                                                            >
+                                                                                <X className="w-3.5 h-3.5" />
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
                                                                 ))}
                                                             </div>
                                                         </div>
