@@ -20,6 +20,7 @@ import {
     getStepInputType, 
     getStepPollOptions, 
     getAllStepPollOptions, 
+    getStepPollLabelOptions,
     isStepOrSubStepPoll, 
     parsePollLinkInfo, 
     parseDualInputState,
@@ -27,6 +28,7 @@ import {
 } from '../../src/utils/stepPlaceholderUtils';
 import FormattedText from '../../components/FormattedText';
 import { ArrangePollOptions } from '../../src/components/ArrangePollOptions';
+import { PollStepInput } from '../../src/components/PollStepInput';
 import AiResearchModal from '../../components/AiResearchModal';
 import { 
     Flame, Sparkles, BookOpen, Trophy, Eye, Heart, MessageSquare, 
@@ -262,7 +264,10 @@ export const CoachParticipants: React.FC = () => {
                         if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
                         if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
                         if (res.length > 0) return Array.from(new Set(res));
-                        return Object.values(parsed).map((s: any) => String(s).trim()).filter(Boolean);
+                        if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
+                            return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
+                        }
+                        return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
                     }
                 } catch (e) {}
             }
@@ -1490,13 +1495,15 @@ export const CoachParticipants: React.FC = () => {
                                                             const parsed = JSON.parse(trimmed);
                                                             if (parsed && typeof parsed === 'object') {
                                                                 if (parsed.choice) addChoice(parsed.choice);
-                                                                else if (Array.isArray(parsed.choices)) parsed.choices.forEach(addChoice);
-                                                                else if (Array.isArray(parsed.selectedChoices)) parsed.selectedChoices.forEach(addChoice);
-                                                                else if (parsed.selected !== undefined) addChoice(parsed.selected);
-                                                                else if (parsed.answer !== undefined) addChoice(parsed.answer);
-                                                                else if (parsed.value !== undefined) addChoice(parsed.value);
-                                                                else if (parsed.text !== undefined) addChoice(parsed.text);
-                                                                else Object.values(parsed).forEach(addChoice);
+                                                                if (Array.isArray(parsed.choices)) parsed.choices.forEach(addChoice);
+                                                                if (Array.isArray(parsed.selectedChoices)) parsed.selectedChoices.forEach(addChoice);
+                                                                if (!('optionLabels' in parsed) && !('optionEdits' in parsed) && !('choice' in parsed) && !('selectedChoices' in parsed)) {
+                                                                    if (parsed.selected !== undefined) addChoice(parsed.selected);
+                                                                    else if (parsed.answer !== undefined) addChoice(parsed.answer);
+                                                                    else if (parsed.value !== undefined) addChoice(parsed.value);
+                                                                    else if (parsed.text !== undefined) addChoice(parsed.text);
+                                                                    else Object.values(parsed).forEach(addChoice);
+                                                                }
                                                                 return;
                                                             }
                                                         } catch (e) {}
@@ -1527,13 +1534,15 @@ export const CoachParticipants: React.FC = () => {
                                                     c.forEach(addChoice);
                                                 } else if (typeof c === 'object') {
                                                     if (c.choice) addChoice(c.choice);
-                                                    else if (Array.isArray(c.choices)) c.choices.forEach(addChoice);
-                                                    else if (Array.isArray(c.selectedChoices)) c.selectedChoices.forEach(addChoice);
-                                                    else if (c.selected !== undefined) addChoice(c.selected);
-                                                    else if (c.answer !== undefined) addChoice(c.answer);
-                                                    else if (c.value !== undefined) addChoice(c.value);
-                                                    else if (c.text !== undefined) addChoice(c.text);
-                                                    else Object.values(c).forEach(addChoice);
+                                                    if (Array.isArray(c.choices)) c.choices.forEach(addChoice);
+                                                    if (Array.isArray(c.selectedChoices)) c.selectedChoices.forEach(addChoice);
+                                                    if (!('optionLabels' in c) && !('optionEdits' in c) && !('choice' in c) && !('selectedChoices' in c)) {
+                                                        if (c.selected !== undefined) addChoice(c.selected);
+                                                        else if (c.answer !== undefined) addChoice(c.answer);
+                                                        else if (c.value !== undefined) addChoice(c.value);
+                                                        else if (c.text !== undefined) addChoice(c.text);
+                                                        else Object.values(c).forEach(addChoice);
+                                                    }
                                                 } else if (typeof c === 'number') {
                                                     selectedPollChoices.push(String(c));
                                                 }
@@ -1717,6 +1726,23 @@ export const CoachParticipants: React.FC = () => {
                                                                                 options={effectivePollOptions}
                                                                                 value={answerVal || ""}
                                                                                 onChange={() => {}}
+                                                                                disabled={true}
+                                                                            />
+                                                                        );
+                                                                    }
+
+                                                                    if (Boolean(contentData?.taskPollEditable?.[idx]) || Boolean(contentData?.taskPollLabelEnabled?.[idx]) || answerVal.trim().startsWith('{')) {
+                                                                        return (
+                                                                            <PollStepInput
+                                                                                pollOptions={effectivePollOptions}
+                                                                                value={answerVal || ""}
+                                                                                onChange={() => {}}
+                                                                                isMultiSelect={isMultiSelect}
+                                                                                isArrange={false}
+                                                                                isAddEnabled={Boolean(contentData?.taskPollAdd?.[idx])}
+                                                                                isEditable={Boolean(contentData?.taskPollEditable?.[idx])}
+                                                                                isLabelEnabled={Boolean(contentData?.taskPollLabelEnabled?.[idx])}
+                                                                                labelOptions={getStepPollLabelOptions(contentData, idx, true)}
                                                                                 disabled={true}
                                                                             />
                                                                         );

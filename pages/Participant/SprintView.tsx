@@ -25,7 +25,7 @@ import { toast } from "sonner";
 import { db } from "../../services/firebase";
 import FormattedText from "../../components/FormattedText";
 import PagedSprintDescription from "../../components/PagedSprintDescription";
-import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
+import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
 import CustomSelect from "../../components/CustomSelect";
 import LocalLogo from "../../components/LocalLogo";
 import SprintCompletionModal from "../../components/SprintCompletionModal";
@@ -34,6 +34,7 @@ import PushPermissionModal from "../../components/PushPermissionModal";
 import ConfirmModal from "../../components/ConfirmModal";
 import ActionStepConfirmModal from "../../components/ActionStepConfirmModal";
 import { ArrangePollOptions } from "../../src/components/ArrangePollOptions";
+import { PollStepInput, PollAnswerSummary } from "../../src/components/PollStepInput";
 import { Participant } from "../../types";
 import { triggerHaptic, hapticPatterns, getHapticSettings, setHapticSettings, getSoundSettings, setSoundSettings } from "../../utils/haptics";
 import { getEffectiveSprintPricing, doesPreviewEnrollmentRequirePayment, getSprintPaymentMode } from "../../utils/sprintUtils";
@@ -2562,7 +2563,10 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
               if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
               if (res.length > 0) return Array.from(new Set(res));
-              return Object.values(parsed).map((s: any) => String(s).trim()).filter(Boolean);
+              if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
+                return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
+              }
+              return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
             }
           } catch (e) {}
         }
@@ -3039,8 +3043,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
             if (val.startsWith('{')) {
               try {
                 const parsed = JSON.parse(val);
-                const vals = Object.values(parsed).filter(Boolean);
-                if (vals.length > 0) return String(vals[0]);
+                if (parsed && typeof parsed === 'object') {
+                  if (Array.isArray(parsed.selectedChoices) && parsed.selectedChoices.length > 0) return parsed.selectedChoices.join(', ');
+                  if (typeof parsed.choice === 'string' && parsed.choice.trim()) return parsed.choice.trim();
+                  if (typeof parsed.text === 'string' && parsed.text.trim()) return parsed.text.trim();
+                  if (!('optionLabels' in parsed) && !('optionEdits' in parsed) && !('choice' in parsed) && !('selectedChoices' in parsed)) {
+                    const vals = Object.values(parsed).filter((v) => v && typeof v !== 'object');
+                    if (vals.length > 0) return String(vals[0]);
+                  }
+                }
               } catch (e) {}
             }
             if (val.startsWith('[')) {
@@ -3103,7 +3114,10 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               if (typeof parsed.text === 'string' && parsed.text.trim()) collected.push(parsed.text.trim());
               if (typeof parsed.answer === 'string' && parsed.answer.trim()) collected.push(parsed.answer.trim());
               if (collected.length > 0) return Array.from(new Set(collected)).filter(Boolean);
-              return Object.values(parsed).filter(Boolean).map(v => String(v).trim()).filter(Boolean);
+              if ('optionLabels' in parsed || 'optionEdits' in parsed || 'choice' in parsed || 'selectedChoices' in parsed) {
+                return [];
+              }
+              return Object.values(parsed).filter((v) => v && typeof v !== 'object').map(v => String(v).trim()).filter(Boolean);
             }
           } catch (e) {
             return [trimmed];
@@ -4362,9 +4376,22 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       if (type === "tags" || type === "poll") {
         if (val === "[]" || val.trim() === "") return false;
         try {
-          if (val.startsWith("[")) {
+          if (val.trim().startsWith("[")) {
             const parsed = JSON.parse(val);
             return Array.isArray(parsed) && parsed.length > 0;
+          }
+          if (val.trim().startsWith("{")) {
+            const parsed = parseDualInputState(val);
+            const hasClassification = Boolean(
+              dayContent?.taskPollLabelEnabled?.[i] &&
+              parsed.optionLabels &&
+              Object.values(parsed.optionLabels).some(Boolean)
+            );
+            return Boolean(
+              (parsed.selectedChoices && parsed.selectedChoices.length > 0) ||
+              parsed.choice ||
+              hasClassification
+            );
           }
         } catch (e) {}
         return val.trim().length > 0;
@@ -6125,353 +6152,23 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                       }
                                       pollOptions = Array.from(new Set(mergedPollOptions)).filter(Boolean);
 
-                                      // MULTI-SELECT & ARRANGE SUPPORTED
-                                      const isMultiSelect = !!dayContent.taskPollMultiSelect?.[i];
-                                      const isArrange = !!dayContent.taskPollArrange?.[i];
-
-                                      if (isArrange) {
-                                        return (
-                                          <ArrangePollOptions
-                                            options={pollOptions}
-                                            value={taskInputs[i] || ""}
-                                            onChange={(newVal) => {
-                                              const newInputs = [...taskInputs];
-                                              newInputs[i] = newVal;
-                                              setTaskInputs(newInputs);
-                                            }}
-                                            isFullBleed={isFullBleed}
-                                          />
-                                        );
-                                      }
-
-                                      const isAddEnabled = !!dayContent.taskPollAdd?.[i];
-                                      const rawInput = taskInputs[i] || "";
-                                      let selectedOpts: string[] = [];
-                                      let singleSelected = "";
-                                      let customAdditionalText = "";
-
-                                      if (typeof rawInput === "string" && rawInput.trim().startsWith("{")) {
-                                        const dual = parseDualInputState(rawInput);
-                                        singleSelected = dual.choice || "";
-                                        selectedOpts = dual.selectedChoices || (dual.choice ? [dual.choice] : []);
-                                        customAdditionalText = dual.text || "";
-                                      } else if (typeof rawInput === "string" && rawInput.trim().startsWith("[")) {
-                                        try {
-                                          const parsed = JSON.parse(rawInput);
-                                          if (Array.isArray(parsed)) {
-                                            selectedOpts = parsed.map(String);
-                                            singleSelected = selectedOpts[0] || "";
-                                          }
-                                        } catch (e) {
-                                          selectedOpts = [];
-                                        }
-                                      } else if (rawInput) {
-                                        singleSelected = String(rawInput);
-                                        selectedOpts = [String(rawInput)];
-                                      }
-                                      if (!Array.isArray(selectedOpts)) selectedOpts = [];
-
-                                      // If user picked an AI option or custom option, ensure it appears as an available pill
-                                      if (singleSelected && !pollOptions.includes(singleSelected)) {
-                                        pollOptions.push(singleSelected);
-                                      }
-                                      selectedOpts.forEach((opt) => {
-                                        if (opt && !pollOptions.includes(opt)) {
-                                          pollOptions.push(opt);
-                                        }
-                                      });
-                                      const lastOption = pollOptions.length > 0 ? pollOptions[pollOptions.length - 1] : null;
-
-                                      if (pollOptions.length > 6) {
-                                        if (isMultiSelect) {
-                                          return (
-                                            <>
-                                              <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
-                                                <span>☑️ Select one or more:</span>
-                                              </p>
-                                              <div className="flex flex-wrap gap-2 w-full">
-                                                {pollOptions
-                                                  .filter(Boolean)
-                                                  .map((opt: string, optIndex: number) => {
-                                                    const isSel = selectedOpts.includes(opt);
-                                                    return (
-                                                      <button
-                                                        key={optIndex}
-                                                        type="button"
-                                                        onClick={() => {
-                                                          const newInputs = [...taskInputs];
-                                                          const indexInSel = selectedOpts.indexOf(opt);
-                                                          let newSelected: string[];
-                                                          if (indexInSel !== -1) {
-                                                            newSelected = selectedOpts.filter(o => o !== opt);
-                                                          } else {
-                                                            newSelected = [...selectedOpts, opt];
-                                                          }
-                                                          if (isAddEnabled && newSelected.includes(lastOption || "")) {
-                                                            newInputs[i] = serializeDualInputState({
-                                                              choice: newSelected[0] || "",
-                                                              selectedChoices: newSelected,
-                                                              text: customAdditionalText || "[]"
-                                                            });
-                                                          } else {
-                                                            newInputs[i] = JSON.stringify(newSelected);
-                                                          }
-                                                          setTaskInputs(newInputs);
-                                                        }}
-                                                        className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                                      >
-                                                        {opt}
-                                                      </button>
-                                                    );
-                                                  })}
-                                              </div>
-                                              {isAddEnabled && selectedOpts.includes(lastOption || "") && (
-                                                <div 
-                                                  className={`mt-3 ${isFullBleed ? 'p-4 sm:p-5 rounded-2xl' : 'p-3.5 rounded-xl'} bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left`}
-                                                  onClick={(e) => e.stopPropagation()}
-                                                >
-                                                  <label className={`block ${isFullBleed ? 'text-xs sm:text-sm' : 'text-[11px]'} font-bold text-gray-600 mb-2`}>
-                                                    Add items for this option:
-                                                  </label>
-                                                  <TagInput
-                                                    value={customAdditionalText || "[]"}
-                                                    onChange={(newTags) => {
-                                                      const newInputs = [...taskInputs];
-                                                      newInputs[i] = serializeDualInputState({
-                                                        choice: selectedOpts[0] || lastOption || "",
-                                                        selectedChoices: selectedOpts,
-                                                        text: newTags
-                                                      });
-                                                      setTaskInputs(newInputs);
-                                                    }}
-                                                    placeholder="Type one answer at a time and press Enter to add more...."
-                                                    isFullBleed={isFullBleed}
-                                                  />
-                                                </div>
-                                              )}
-                                            </>
-                                          );
-                                        }
-
-                                        return (
-                                          <div className="space-y-3 w-full">
-                                            <div className="flex flex-wrap gap-2 w-full">
-                                              {pollOptions
-                                                .filter(Boolean)
-                                                .map((opt: string, optIndex: number) => {
-                                                  const isSel = singleSelected === opt;
-                                                  const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                                  return (
-                                                    <button
-                                                      key={optIndex}
-                                                      type="button"
-                                                      onClick={() => {
-                                                        const newInputs = [...taskInputs];
-                                                        if (isLast) {
-                                                          if (isSel) {
-                                                            newInputs[i] = "";
-                                                          } else {
-                                                            newInputs[i] = serializeDualInputState({
-                                                              choice: opt,
-                                                              selectedChoices: [opt],
-                                                              text: customAdditionalText || ""
-                                                            });
-                                                          }
-                                                        } else {
-                                                          newInputs[i] = opt;
-                                                        }
-                                                        setTaskInputs(newInputs);
-                                                      }}
-                                                      className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                                    >
-                                                      {opt}
-                                                    </button>
-                                                  );
-                                                })}
-                                            </div>
-                                            {isAddEnabled && singleSelected === (lastOption || "") && (
-                                              <div 
-                                                className={`mt-2.5 ${isFullBleed ? 'p-4 sm:p-5 rounded-2xl' : 'p-3.5 rounded-xl'} bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left`}
-                                                onClick={(e) => e.stopPropagation()}
-                                              >
-                                                <label className={`block ${isFullBleed ? 'text-xs sm:text-sm' : 'text-[11px]'} font-bold text-gray-600 mb-2`}>
-                                                  Specify your answer:
-                                                </label>
-                                                <input
-                                                  type="text"
-                                                  value={customAdditionalText}
-                                                  onChange={(e) => {
-                                                    const newInputs = [...taskInputs];
-                                                    newInputs[i] = serializeDualInputState({
-                                                      choice: lastOption || "",
-                                                      selectedChoices: [lastOption || ""],
-                                                      text: e.target.value
-                                                    });
-                                                    setTaskInputs(newInputs);
-                                                  }}
-                                                  placeholder="Type your answer here..."
-                                                  className={`w-full ${isFullBleed ? 'px-4 py-3 text-base' : 'px-3.5 py-2.5 text-sm'} bg-white border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-xl text-gray-900 placeholder-gray-400 outline-none transition-all font-medium`}
-                                                  autoFocus
-                                                />
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      }
-
-                                      if (isMultiSelect) {
-                                        return (
-                                          <>
-                                            <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
-                                              <span>☑️ Select one or more:</span>
-                                            </p>
-                                            <div className="space-y-3 w-full">
-                                              {pollOptions
-                                                .filter(Boolean)
-                                                .map((opt: string, optIndex: number) => {
-                                                  const isSel = selectedOpts.includes(opt);
-                                                  const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                                  return (
-                                                    <div key={optIndex} className="w-full">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                          const newInputs = [...taskInputs];
-                                                          const indexInSel = selectedOpts.indexOf(opt);
-                                                          let newSelected: string[];
-                                                          if (indexInSel !== -1) {
-                                                            newSelected = selectedOpts.filter(o => o !== opt);
-                                                          } else {
-                                                            newSelected = [...selectedOpts, opt];
-                                                          }
-                                                          if (isAddEnabled && newSelected.includes(lastOption || "")) {
-                                                            newInputs[i] = serializeDualInputState({
-                                                              choice: newSelected[0] || "",
-                                                              selectedChoices: newSelected,
-                                                              text: customAdditionalText || "[]"
-                                                            });
-                                                          } else {
-                                                            newInputs[i] = JSON.stringify(newSelected);
-                                                          }
-                                                          setTaskInputs(newInputs);
-                                                        }}
-                                                        className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-base sm:text-lg md:text-xl font-bold' : 'py-3 px-4 rounded-xl text-sm font-bold'} transition-all text-left border flex items-center justify-between cursor-pointer ${isSel ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                                      >
-                                                        <span>
-                                                          {String.fromCharCode(65 + optIndex)}. {opt}
-                                                        </span>
-                                                        <div className={`${isFullBleed ? 'w-6 h-6 rounded-lg' : 'w-4 h-4 rounded'} border flex items-center justify-center shrink-0 transition-colors ${isSel ? "border-primary bg-primary text-white" : "border-gray-300 bg-white"}`}>
-                                                          {isSel && (
-                                                            <svg className={isFullBleed ? "w-4 h-4 text-white animate-fade-in" : "w-2.5 h-2.5 text-white animate-fade-in"} fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
-                                                          )}
-                                                        </div>
-                                                      </button>
-                                                      {isLast && isSel && (
-                                                        <div 
-                                                          className={`mt-2.5 ${isFullBleed ? 'p-4 sm:p-5 rounded-2xl' : 'p-3.5 rounded-xl'} bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left`}
-                                                          onClick={(e) => e.stopPropagation()}
-                                                        >
-                                                          <label className={`block ${isFullBleed ? 'text-xs sm:text-sm' : 'text-[11px]'} font-bold text-gray-600 mb-2`}>
-                                                            Add items for this option:
-                                                          </label>
-                                                          <TagInput
-                                                            value={customAdditionalText || "[]"}
-                                                            onChange={(newTags) => {
-                                                              const newInputs = [...taskInputs];
-                                                              newInputs[i] = serializeDualInputState({
-                                                                choice: selectedOpts[0] || opt,
-                                                                selectedChoices: selectedOpts,
-                                                                text: newTags
-                                                              });
-                                                              setTaskInputs(newInputs);
-                                                            }}
-                                                            placeholder="Type one answer at a time and press Enter to add more...."
-                                                            isFullBleed={isFullBleed}
-                                                          />
-                                                        </div>
-                                                      )}
-                                                    </div>
-                                                  );
-                                                })}
-                                            </div>
-                                          </>
-                                        );
-                                      }
-
                                       return (
-                                        <div className="space-y-3 w-full">
-                                          {pollOptions
-                                            .filter(Boolean)
-                                            .map((opt: string, optIndex: number) => {
-                                              const isSel = singleSelected === opt;
-                                              const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                              return (
-                                                <div key={optIndex} className="w-full">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      const newInputs = [
-                                                        ...taskInputs,
-                                                      ];
-                                                      if (isLast) {
-                                                        if (isSel) {
-                                                          newInputs[i] = "";
-                                                        } else {
-                                                          newInputs[i] = serializeDualInputState({
-                                                            choice: opt,
-                                                            selectedChoices: [opt],
-                                                            text: customAdditionalText || ""
-                                                          });
-                                                        }
-                                                      } else {
-                                                        newInputs[i] = opt;
-                                                      }
-                                                      setTaskInputs(newInputs);
-                                                    }}
-                                                    className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-base sm:text-lg md:text-xl font-bold' : 'py-3 px-4 rounded-xl text-sm font-bold'} transition-all text-left border cursor-pointer flex items-center justify-between ${isSel ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                                  >
-                                                    <span>
-                                                      {String.fromCharCode(
-                                                        65 + optIndex,
-                                                      )}
-                                                      . {opt}
-                                                    </span>
-                                                    <div className={`${isFullBleed ? 'w-6 h-6 rounded-full' : 'w-4 h-4 rounded-full'} border flex items-center justify-center shrink-0 transition-colors ${isSel ? "border-primary bg-primary" : "border-gray-300 bg-white"}`}>
-                                                      {isSel && (
-                                                        <div className={`${isFullBleed ? 'w-2.5 h-2.5' : 'w-1.5 h-1.5'} rounded-full bg-white`} />
-                                                      )}
-                                                    </div>
-                                                  </button>
-                                                  {isLast && isSel && (
-                                                    <div 
-                                                      className={`mt-2.5 ${isFullBleed ? 'p-4 sm:p-5 rounded-2xl' : 'p-3.5 rounded-xl'} bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left`}
-                                                      onClick={(e) => e.stopPropagation()}
-                                                    >
-                                                      <label className={`block ${isFullBleed ? 'text-xs sm:text-sm' : 'text-[11px]'} font-bold text-gray-600 mb-2`}>
-                                                        Specify your answer:
-                                                      </label>
-                                                      <input
-                                                        type="text"
-                                                        value={customAdditionalText}
-                                                        onChange={(e) => {
-                                                          const newInputs = [...taskInputs];
-                                                          newInputs[i] = serializeDualInputState({
-                                                            choice: opt,
-                                                            selectedChoices: [opt],
-                                                            text: e.target.value
-                                                          });
-                                                          setTaskInputs(newInputs);
-                                                        }}
-                                                        placeholder="Type your answer here..."
-                                                        className={`w-full ${isFullBleed ? 'px-4 py-3 text-base' : 'px-3.5 py-2.5 text-sm'} bg-white border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-xl text-gray-900 placeholder-gray-400 outline-none transition-all font-medium`}
-                                                        autoFocus
-                                                      />
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              );
-                                            })}
-                                        </div>
+                                        <PollStepInput
+                                          pollOptions={pollOptions}
+                                          value={taskInputs[i] || ""}
+                                          onChange={(newVal) => {
+                                            const newInputs = [...taskInputs];
+                                            newInputs[i] = newVal;
+                                            setTaskInputs(newInputs);
+                                          }}
+                                          isMultiSelect={!!dayContent.taskPollMultiSelect?.[i]}
+                                          isArrange={!!dayContent.taskPollArrange?.[i]}
+                                          isAddEnabled={!!dayContent.taskPollAdd?.[i]}
+                                          isEditable={!!dayContent.taskPollEditable?.[i]}
+                                          isLabelEnabled={!!dayContent.taskPollLabelEnabled?.[i]}
+                                          labelOptions={getStepPollLabelOptions(dayContent, i, true)}
+                                          isFullBleed={isFullBleed}
+                                        />
                                       );
                                     })()}
                                   </div>
@@ -6845,27 +6542,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                       })()}
                                     </div>
                                   ) : dayContent.taskInputTypes?.[i] === "tags" || dayContent.taskInputTypes?.[i] === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]"))
-                                    ? (() => {
-                                        let tags: string[] = [];
-                                        const cleanVal = taskInputs[i] ? taskInputs[i].trim() : "";
-                                        if (cleanVal.startsWith("[") && cleanVal.endsWith("]")) {
-                                          try {
-                                            tags = JSON.parse(cleanVal);
-                                          } catch (e) {
-                                            tags = [taskInputs[i]];
-                                          }
-                                        } else if (cleanVal) {
-                                          tags = [cleanVal];
-                                        }
-                                        return tags.map((tag: string, tIndex: number) => (
-                                          <span
-                                            key={tIndex}
-                                            className={`inline-flex items-center ${isFullBleed ? 'px-3.5 py-1.5 text-sm sm:text-base' : 'px-2.5 py-1 text-xs'} font-semibold bg-primary/10 text-primary uppercase tracking-wider rounded-md`}
-                                          >
-                                            {tag}
-                                          </span>
-                                        ));
-                                      })()
+                                    ? <PollAnswerSummary value={taskInputs[i] || ""} isFullBleed={isFullBleed} />
                                     : isLinkedTextStep(i) && taskInputs[i]?.startsWith("{") ? (
                                       <div className="space-y-2 w-full text-left font-medium">
                                         {(() => {
@@ -7014,8 +6691,25 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         } else if (isMark) {
                                           stepCompleted = val === "Completed" || val === "Skipped";
                                         } else if (!isNote && !isNone && !!val) {
-                                          if (isTags || (effectiveInputType === "poll" && !!dayContent.taskPollMultiSelect?.[i])) {
-                                            stepCompleted = val !== "[]" && val !== "";
+                                          if (isTags || effectiveInputType === "poll") {
+                                            const trimmedVal = val.trim();
+                                            if (!trimmedVal || trimmedVal === "[]") {
+                                              stepCompleted = false;
+                                            } else if (trimmedVal.startsWith("{")) {
+                                              const parsed = parseDualInputState(trimmedVal);
+                                              const hasClassif = Boolean(
+                                                dayContent?.taskPollLabelEnabled?.[i] &&
+                                                parsed.optionLabels &&
+                                                Object.values(parsed.optionLabels).some(Boolean)
+                                              );
+                                              stepCompleted = Boolean(
+                                                (parsed.selectedChoices && parsed.selectedChoices.length > 0) ||
+                                                parsed.choice ||
+                                                hasClassif
+                                              );
+                                            } else {
+                                              stepCompleted = true;
+                                            }
                                           } else if (!dayContent?.taskSpread?.[i] && isLinkedTextStep(i)) {
                                             const tags = getLinkedTagsForStep(i);
                                             if (tags.length > 0) {
@@ -7425,171 +7119,24 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 }
                                 pollOpts = Array.from(new Set(mergedPollOpts)).filter(Boolean);
 
-                                const isMultiSelect = !!dayContent?.taskPollMultiSelect?.[0];
-                                const isArrange = !!dayContent?.taskPollArrange?.[0];
-
-                                if (isArrange) {
-                                  return (
-                                    <ArrangePollOptions
-                                      options={pollOpts}
-                                      value={taskInputs[0] || ""}
-                                      onChange={(newVal) => {
-                                        const newInputs = [...taskInputs];
-                                        newInputs[0] = newVal;
-                                        setTaskInputs(newInputs);
-                                      }}
-                                      isFullBleed={isFullBleed}
-                                    />
-                                  );
-                                }
-
-                                let selectedOpts: string[] = [];
-                                try {
-                                  if (taskInputs[0] && typeof taskInputs[0] === 'string' && taskInputs[0].trim().startsWith("[")) {
-                                    const parsed = JSON.parse(taskInputs[0]);
-                                    if (Array.isArray(parsed)) {
-                                      selectedOpts = parsed.map(String);
-                                    }
-                                  } else if (taskInputs[0]) {
-                                    selectedOpts = [String(taskInputs[0])];
-                                  }
-                                } catch (e) {
-                                  selectedOpts = [];
-                                }
-                                if (!Array.isArray(selectedOpts)) selectedOpts = [];
-
-                                selectedOpts.forEach((opt) => {
-                                  if (opt && !pollOpts.includes(opt)) {
-                                    pollOpts.push(opt);
-                                  }
-                                });
-
-                                if (pollOpts.length > 6) {
-                                  if (isMultiSelect) {
-                                    return (
-                                      <>
-                                        <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
-                                          <span>☑️ Select one or more:</span>
-                                        </p>
-                                        <div className="flex flex-wrap gap-2 w-full">
-                                          {pollOpts
-                                            .filter(Boolean)
-                                            .map((opt, optIndex) => {
-                                              const isSel = selectedOpts.includes(opt);
-                                              return (
-                                                <button
-                                                  key={optIndex}
-                                                  type="button"
-                                                  onClick={() => {
-                                                    const newInputs = [...taskInputs];
-                                                    const indexInSel = selectedOpts.indexOf(opt);
-                                                    let newSelected: string[];
-                                                    if (indexInSel !== -1) {
-                                                      newSelected = selectedOpts.filter(o => o !== opt);
-                                                    } else {
-                                                      newSelected = [...selectedOpts, opt];
-                                                    }
-                                                    newInputs[0] = JSON.stringify(newSelected);
-                                                    setTaskInputs(newInputs);
-                                                  }}
-                                                  className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                                >
-                                                  {opt}
-                                                </button>
-                                              );
-                                            })}
-                                        </div>
-                                      </>
-                                    );
-                                  }
-
-                                  return (
-                                    <div className="flex flex-wrap gap-2 w-full">
-                                      {pollOpts
-                                        .filter(Boolean)
-                                        .map((opt, optIndex) => {
-                                          const isSel = taskInputs[0] === opt;
-                                          return (
-                                            <button
-                                              key={optIndex}
-                                              type="button"
-                                              onClick={() => {
-                                                const newInputs = [...taskInputs];
-                                                newInputs[0] = opt;
-                                                setTaskInputs(newInputs);
-                                              }}
-                                              className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                            >
-                                              {opt}
-                                            </button>
-                                          );
-                                        })}
-                                    </div>
-                                  );
-                                }
-
-                                if (isMultiSelect) {
-                                  return (
-                                    <>
-                                      <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
-                                        <span>☑️ Select one or more:</span>
-                                      </p>
-                                      <div className="space-y-3 w-full">
-                                        {pollOpts
-                                          .filter(Boolean)
-                                          .map((opt, optIndex) => {
-                                            const isSel = selectedOpts.includes(opt);
-                                            return (
-                                              <button
-                                                key={optIndex}
-                                                type="button"
-                                                onClick={() => {
-                                                  const newInputs = [...taskInputs];
-                                                  const indexInSel = selectedOpts.indexOf(opt);
-                                                  let newSelected: string[];
-                                                  if (indexInSel !== -1) {
-                                                    newSelected = selectedOpts.filter(o => o !== opt);
-                                                  } else {
-                                                    newSelected = [...selectedOpts, opt];
-                                                  }
-                                                  newInputs[0] = JSON.stringify(newSelected);
-                                                  setTaskInputs(newInputs);
-                                                }}
-                                                className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-base sm:text-lg md:text-xl font-bold' : 'py-3 px-4 rounded-xl text-sm font-bold'} transition-all text-left border flex items-center justify-between ${isSel ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                              >
-                                                <span>
-                                                  {String.fromCharCode(65 + optIndex)}. {opt}
-                                                </span>
-                                                <div className={`${isFullBleed ? 'w-6 h-6 rounded-lg' : 'w-4 h-4 rounded'} border flex items-center justify-center shrink-0 transition-colors ${isSel ? "border-primary bg-primary text-white" : "border-gray-300 bg-white"}`}>
-                                                  {isSel && (
-                                                    <svg className={isFullBleed ? "w-4 h-4 text-white animate-fade-in" : "w-2.5 h-2.5 text-white animate-fade-in"} fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
-                                                  )}
-                                                </div>
-                                              </button>
-                                            );
-                                          })}
-                                      </div>
-                                    </>
-                                  );
-                                }
-
-                                return pollOpts
-                                  .filter(Boolean)
-                                  .map((opt, optIndex) => (
-                                    <button
-                                      key={optIndex}
-                                      type="button"
-                                      onClick={() => {
-                                        const newInputs = [...taskInputs];
-                                        newInputs[0] = opt;
-                                        setTaskInputs(newInputs);
-                                      }}
-                                      className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-base sm:text-lg md:text-xl font-bold' : 'py-3 px-4 rounded-xl text-sm font-bold'} transition-all text-left border ${taskInputs[0] === opt ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                    >
-                                      {String.fromCharCode(65 + optIndex)}.{" "}
-                                      {opt}
-                                    </button>
-                                  ));
+                                return (
+                                  <PollStepInput
+                                    pollOptions={pollOpts}
+                                    value={taskInputs[0] || ""}
+                                    onChange={(newVal) => {
+                                      const newInputs = [...taskInputs];
+                                      newInputs[0] = newVal;
+                                      setTaskInputs(newInputs);
+                                    }}
+                                    isMultiSelect={!!dayContent?.taskPollMultiSelect?.[0]}
+                                    isArrange={!!dayContent?.taskPollArrange?.[0]}
+                                    isAddEnabled={!!dayContent?.taskPollAdd?.[0]}
+                                    isEditable={!!dayContent?.taskPollEditable?.[0]}
+                                    isLabelEnabled={!!dayContent?.taskPollLabelEnabled?.[0]}
+                                    labelOptions={getStepPollLabelOptions(dayContent, 0, true)}
+                                    isFullBleed={isFullBleed}
+                                  />
+                                );
                               })()}
                             </div>
                           ) : dayContent?.taskInputTypes?.[0] === "mark" ? (
@@ -7842,27 +7389,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                               const resolvedType = getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress);
                               return resolvedType === "tags" || resolvedType === "poll" || (taskInputs[0] && taskInputs[0].trim().startsWith("[") && taskInputs[0].trim().endsWith("]"));
                             })()
-                              ? (() => {
-                                  let tags: string[] = [];
-                                  const cleanVal = taskInputs[0] ? taskInputs[0].trim() : "";
-                                  if (cleanVal.startsWith("[") && cleanVal.endsWith("]")) {
-                                    try {
-                                      tags = JSON.parse(cleanVal);
-                                    } catch (e) {
-                                      tags = [taskInputs[0]];
-                                    }
-                                  } else if (cleanVal) {
-                                    tags = [cleanVal];
-                                  }
-                                  return tags.map((tag: string, tIndex: number) => (
-                                    <span
-                                      key={tIndex}
-                                      className={`inline-flex items-center ${isFullBleed ? 'px-3.5 py-1.5 text-sm sm:text-base' : 'px-2.5 py-1 text-xs'} font-semibold bg-primary/10 text-primary uppercase tracking-wider rounded-md`}
-                                    >
-                                      {tag}
-                                    </span>
-                                  ));
-                                })()
+                              ? <PollAnswerSummary value={taskInputs[0] || ""} isFullBleed={isFullBleed} />
                               : isMultiTextStep(0) && taskInputs[0]?.startsWith("{") ? (
                                 <div className="space-y-2 w-full text-left font-medium animate-fade-in">
                                   {(() => {

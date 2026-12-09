@@ -512,6 +512,9 @@ export interface DailyContent {
   taskPollMultiSelect?: boolean[];
   taskPollAdd?: boolean[];
   taskPollArrange?: boolean[];
+  taskPollEditable?: boolean[];
+  taskPollLabelEnabled?: boolean[];
+  taskPollLabelOptions?: string[];
   taskSpread?: boolean[];
   taskPrerequisiteEnabled?: boolean[];
   taskPrerequisiteConfigs?: (any | null)[];

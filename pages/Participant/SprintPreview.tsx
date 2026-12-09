@@ -5,7 +5,7 @@ import { sprintService } from '../../services/sprintService';
 import { sprintAnalyticsService } from '../../services/sprintAnalyticsService';
 import FormattedText from '../../components/FormattedText';
 
-import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, DualInputState, isStepVisibleForSprint, resolveUserMetadataValue } from '../../src/utils/stepPlaceholderUtils';
+import { formatInterpolatedText, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, DualInputState, isStepVisibleForSprint, resolveUserMetadataValue } from '../../src/utils/stepPlaceholderUtils';
 import LocalLogo from '../../components/LocalLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import { createPortal } from 'react-dom';
@@ -27,6 +27,7 @@ import { X, Eye, EyeOff, Mail, Youtube, Sparkles, ArrowRight, Minimize2 } from '
 import { toast } from 'sonner';
 import ActionStepConfirmModal from '../../components/ActionStepConfirmModal';
 import { ArrangePollOptions } from '../../src/components/ArrangePollOptions';
+import { PollStepInput, PollAnswerSummary } from '../../src/components/PollStepInput';
 import { userIdentificationService } from '../../services/userIdentificationService';
 import TagInput from '../../components/TagInput';
 import { FullBleedProgressNoteSlide } from '../../components/FullBleedProgressNoteSlide';
@@ -1438,7 +1439,10 @@ const SprintPreview: React.FC = () => {
                             if (typeof parsed.text === 'string' && parsed.text && res.length === 0) res.push(parsed.text.trim());
                             if (typeof parsed.answer === 'string' && parsed.answer && res.length === 0) res.push(parsed.answer.trim());
                             if (res.length > 0) return Array.from(new Set(res));
-                            return Object.values(parsed).map((s: any) => String(s).trim()).filter(Boolean);
+                            if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
+                                return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
+                            }
+                            return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
                         }
                     } catch (e) {}
                 }
@@ -1663,8 +1667,10 @@ const SprintPreview: React.FC = () => {
                                         if (Array.isArray(parsed.selectedChoices)) choices.push(...parsed.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean));
                                         if (typeof parsed.choice === 'string' && parsed.choice) choices.push(parsed.choice.trim());
                                         if (choices.length > 0) return Array.from(new Set(choices));
-                                        const vals = Object.values(parsed).map((v: any) => String(v).trim()).filter(Boolean);
-                                        if (vals.length > 0) return vals;
+                                        if (!('optionLabels' in parsed) && !('optionEdits' in parsed) && !('choice' in parsed) && !('selectedChoices' in parsed)) {
+                                            const vals = Object.values(parsed).filter((v: any) => v && typeof v !== 'object').map((v: any) => String(v).trim()).filter(Boolean);
+                                            if (vals.length > 0) return vals;
+                                        }
                                     }
                                 } catch (e) {}
                             }
@@ -1881,7 +1887,12 @@ const SprintPreview: React.FC = () => {
                 }
                 if (val.trim().startsWith("{")) {
                     const parsed = parseDualInputState(val);
-                    return Boolean((parsed.selectedChoices && parsed.selectedChoices.length > 0) || parsed.choice);
+                    const hasClassif = Boolean(
+                        day1Content?.taskPollLabelEnabled?.[i] &&
+                        parsed.optionLabels &&
+                        Object.values(parsed.optionLabels).some(Boolean)
+                    );
+                    return Boolean((parsed.selectedChoices && parsed.selectedChoices.length > 0) || parsed.choice || hasClassif);
                 }
             } catch (e) {}
             return val.trim().length > 0;
@@ -2422,329 +2433,22 @@ const SprintPreview: React.FC = () => {
                                                     }
                                                     pollOptions = Array.from(new Set(mergedPollOptions)).filter(Boolean);
 
-                                                    const isMultiSelect = !!day1Content?.taskPollMultiSelect?.[i];
-                                                    const isArrange = !!day1Content?.taskPollArrange?.[i];
-
-                                                    if (isArrange) {
-                                                        return (
-                                                            <ArrangePollOptions
-                                                                options={pollOptions}
-                                                                value={taskInputs[i] || ""}
-                                                                onChange={(newVal) => {
-                                                                    const newInputs = [...taskInputs];
-                                                                    newInputs[i] = newVal;
-                                                                    setTaskInputs(newInputs);
-                                                                }}
-                                                            />
-                                                        );
-                                                    }
-
-                                                    const isAddEnabled = !!day1Content?.taskPollAdd?.[i];
-                                                    const rawInput = taskInputs[i] || "";
-                                                    let selectedOpts: string[] = [];
-                                                    let singleSelected = "";
-                                                    let customAdditionalText = "";
-
-                                                    if (typeof rawInput === "string" && rawInput.trim().startsWith("{")) {
-                                                        const dual = parseDualInputState(rawInput);
-                                                        singleSelected = dual.choice || "";
-                                                        selectedOpts = dual.selectedChoices || (dual.choice ? [dual.choice] : []);
-                                                        customAdditionalText = dual.text || "";
-                                                    } else if (typeof rawInput === "string" && rawInput.trim().startsWith("[")) {
-                                                        try {
-                                                            const parsed = JSON.parse(rawInput);
-                                                            if (Array.isArray(parsed)) {
-                                                                selectedOpts = parsed.map(String);
-                                                                singleSelected = selectedOpts[0] || "";
-                                                            }
-                                                        } catch (e) {
-                                                            selectedOpts = [];
-                                                        }
-                                                    } else if (rawInput) {
-                                                        singleSelected = String(rawInput);
-                                                        selectedOpts = [String(rawInput)];
-                                                    }
-                                                    if (!Array.isArray(selectedOpts)) selectedOpts = [];
-
-                                                    if (singleSelected && !pollOptions.includes(singleSelected)) {
-                                                        pollOptions.push(singleSelected);
-                                                    }
-                                                    selectedOpts.forEach((opt) => {
-                                                        if (opt && !pollOptions.includes(opt)) {
-                                                            pollOptions.push(opt);
-                                                        }
-                                                    });
-                                                    const lastOption = pollOptions.length > 0 ? pollOptions[pollOptions.length - 1] : null;
-
-                                                    if (pollOptions.length > 6) {
-                                                        if (isMultiSelect) {
-                                                            return (
-                                                                <>
-                                                                    <p className="text-[10px] font-black uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2">
-                                                                        <span>Select one or more:</span>
-                                                                    </p>
-                                                                    <div className="flex flex-wrap gap-2 w-full">
-                                                                        {pollOptions.filter(Boolean).map((opt: string, optIndex: number) => {
-                                                                            const isSel = selectedOpts.includes(opt);
-                                                                            return (
-                                                                                <button
-                                                                                    key={optIndex}
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        const newInputs = [...taskInputs];
-                                                                                        const indexInSel = selectedOpts.indexOf(opt);
-                                                                                        const newSelected = indexInSel !== -1
-                                                                                            ? selectedOpts.filter(o => o !== opt)
-                                                                                            : [...selectedOpts, opt];
-                                                                                        if (isAddEnabled && newSelected.includes(lastOption || "")) {
-                                                                                            newInputs[i] = serializeDualInputState({
-                                                                                                choice: newSelected[0] || "",
-                                                                                                selectedChoices: newSelected,
-                                                                                                text: customAdditionalText || "[]"
-                                                                                            });
-                                                                                        } else {
-                                                                                            newInputs[i] = JSON.stringify(newSelected);
-                                                                                        }
-                                                                                        setTaskInputs(newInputs);
-                                                                                    }}
-                                                                                    className={`px-3 py-1.5 text-[9px] rounded-full font-black uppercase tracking-widest transition-all border cursor-pointer ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                                                                >
-                                                                                    {opt}
-                                                                                </button>
-                                                                            );
-                                                                        })}
-                                                                    </div>
-                                                                    {isAddEnabled && selectedOpts.includes(lastOption || "") && (
-                                                                        <div
-                                                                            className="mt-3 p-3.5 rounded-xl bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left"
-                                                                            onClick={(e) => e.stopPropagation()}
-                                                                        >
-                                                                            <label className="block text-[11px] font-bold text-gray-600 mb-2">
-                                                                                Add items for this option:
-                                                                            </label>
-                                                                            <TagInput
-                                                                                value={customAdditionalText || "[]"}
-                                                                                onChange={(newTags) => {
-                                                                                    const newInputs = [...taskInputs];
-                                                                                    newInputs[i] = serializeDualInputState({
-                                                                                        choice: selectedOpts[0] || lastOption || "",
-                                                                                        selectedChoices: selectedOpts,
-                                                                                        text: newTags
-                                                                                    });
-                                                                                    setTaskInputs(newInputs);
-                                                                                }}
-                                                                                placeholder="Type one answer at a time and press Enter to add more...."
-                                                                            />
-                                                                        </div>
-                                                                    )}
-                                                                </>
-                                                            );
-                                                        }
-
-                                                        return (
-                                                            <div className="space-y-3 w-full">
-                                                                <div className="flex flex-wrap gap-2 w-full">
-                                                                    {pollOptions.filter(Boolean).map((opt: string, optIndex: number) => {
-                                                                        const isSel = singleSelected === opt;
-                                                                        const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                                                        return (
-                                                                            <button
-                                                                                key={optIndex}
-                                                                                type="button"
-                                                                                onClick={() => {
-                                                                                    const newInputs = [...taskInputs];
-                                                                                    if (isLast) {
-                                                                                        if (isSel) {
-                                                                                            newInputs[i] = "";
-                                                                                        } else {
-                                                                                            newInputs[i] = serializeDualInputState({
-                                                                                                choice: opt,
-                                                                                                selectedChoices: [opt],
-                                                                                                text: customAdditionalText || ""
-                                                                                            });
-                                                                                        }
-                                                                                    } else {
-                                                                                        newInputs[i] = opt;
-                                                                                    }
-                                                                                    setTaskInputs(newInputs);
-                                                                                }}
-                                                                                className={`px-3 py-1.5 text-[9px] rounded-full font-black uppercase tracking-widest transition-all border cursor-pointer ${isSel ? "bg-primary text-white border-primary shadow-md" : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"}`}
-                                                                            >
-                                                                                {opt}
-                                                                            </button>
-                                                                        );
-                                                                    })}
-                                                                </div>
-                                                                {isAddEnabled && singleSelected === (lastOption || "") && (
-                                                                    <div
-                                                                        className="mt-2.5 p-3.5 rounded-xl bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left"
-                                                                        onClick={(e) => e.stopPropagation()}
-                                                                    >
-                                                                        <label className="block text-[11px] font-bold text-gray-600 mb-2">
-                                                                            Specify your answer:
-                                                                        </label>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={customAdditionalText}
-                                                                            onChange={(e) => {
-                                                                                const newInputs = [...taskInputs];
-                                                                                newInputs[i] = serializeDualInputState({
-                                                                                    choice: lastOption || "",
-                                                                                    selectedChoices: [lastOption || ""],
-                                                                                    text: e.target.value
-                                                                                });
-                                                                                setTaskInputs(newInputs);
-                                                                            }}
-                                                                            placeholder="Type your answer here..."
-                                                                            className="w-full px-3.5 py-2.5 text-sm bg-white border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-xl text-gray-900 placeholder-gray-400 outline-none transition-all font-medium"
-                                                                            autoFocus
-                                                                        />
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    }
-
-                                                    if (isMultiSelect) {
-                                                        return (
-                                                            <>
-                                                                <p className="text-[10px] font-black uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2">
-                                                                    <span>Select one or more:</span>
-                                                                </p>
-                                                                <div className="space-y-3 w-full">
-                                                                    {pollOptions.filter(Boolean).map((opt: string, optIndex: number) => {
-                                                                        const isSel = selectedOpts.includes(opt);
-                                                                        const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                                                        return (
-                                                                            <div key={optIndex} className="w-full">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        const newInputs = [...taskInputs];
-                                                                                        const indexInSel = selectedOpts.indexOf(opt);
-                                                                                        const newSelected = indexInSel !== -1
-                                                                                            ? selectedOpts.filter(o => o !== opt)
-                                                                                            : [...selectedOpts, opt];
-                                                                                        if (isAddEnabled && newSelected.includes(lastOption || "")) {
-                                                                                            newInputs[i] = serializeDualInputState({
-                                                                                                choice: newSelected[0] || "",
-                                                                                                selectedChoices: newSelected,
-                                                                                                text: customAdditionalText || "[]"
-                                                                                            });
-                                                                                        } else {
-                                                                                            newInputs[i] = JSON.stringify(newSelected);
-                                                                                        }
-                                                                                        setTaskInputs(newInputs);
-                                                                                    }}
-                                                                                    className={`w-full py-3 px-4 rounded-xl text-sm font-bold transition-all text-left border flex items-center justify-between cursor-pointer ${isSel ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                                                                >
-                                                                                    <span>
-                                                                                        {String.fromCharCode(65 + optIndex)}. {opt}
-                                                                                    </span>
-                                                                                    <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${isSel ? "border-primary bg-primary text-white" : "border-gray-300 bg-white"}`}>
-                                                                                        {isSel && (
-                                                                                            <svg className="w-2.5 h-2.5 text-white animate-fade-in" fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
-                                                                                        )}
-                                                                                    </div>
-                                                                                </button>
-                                                                                {isLast && isSel && (
-                                                                                    <div
-                                                                                        className="mt-2.5 p-3.5 rounded-xl bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left"
-                                                                                        onClick={(e) => e.stopPropagation()}
-                                                                                    >
-                                                                                        <label className="block text-[11px] font-bold text-gray-600 mb-2">
-                                                                                            Add items for this option:
-                                                                                        </label>
-                                                                                        <TagInput
-                                                                                            value={customAdditionalText || "[]"}
-                                                                                            onChange={(newTags) => {
-                                                                                                const newInputs = [...taskInputs];
-                                                                                                newInputs[i] = serializeDualInputState({
-                                                                                                    choice: selectedOpts[0] || opt,
-                                                                                                    selectedChoices: selectedOpts,
-                                                                                                    text: newTags
-                                                                                                });
-                                                                                                setTaskInputs(newInputs);
-                                                                                            }}
-                                                                                            placeholder="Type one answer at a time and press Enter to add more...."
-                                                                                        />
-                                                                                    </div>
-                                                                                )}
-                                                                            </div>
-                                                                        );
-                                                                    })}
-                                                                </div>
-                                                            </>
-                                                        );
-                                                    }
-
                                                     return (
-                                                        <div className="space-y-3 w-full">
-                                                            {pollOptions.filter(Boolean).map((opt: string, optIndex: number) => {
-                                                                const isSel = singleSelected === opt;
-                                                                const isLast = isAddEnabled && optIndex === pollOptions.length - 1;
-                                                                return (
-                                                                    <div key={optIndex} className="w-full">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                const newInputs = [...taskInputs];
-                                                                                if (isLast) {
-                                                                                    if (isSel) {
-                                                                                        newInputs[i] = "";
-                                                                                    } else {
-                                                                                        newInputs[i] = serializeDualInputState({
-                                                                                            choice: opt,
-                                                                                            selectedChoices: [opt],
-                                                                                            text: customAdditionalText || ""
-                                                                                        });
-                                                                                    }
-                                                                                } else {
-                                                                                    newInputs[i] = opt;
-                                                                                }
-                                                                                setTaskInputs(newInputs);
-                                                                            }}
-                                                                            className={`w-full py-3 px-4 rounded-xl text-sm font-bold transition-all text-left border cursor-pointer flex items-center justify-between ${isSel ? "bg-primary/10 border-primary text-primary" : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"}`}
-                                                                        >
-                                                                            <span>
-                                                                                {String.fromCharCode(65 + optIndex)}. {opt}
-                                                                            </span>
-                                                                            <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${isSel ? "border-primary bg-primary" : "border-gray-300 bg-white"}`}>
-                                                                                {isSel && (
-                                                                                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                                                                                )}
-                                                                            </div>
-                                                                        </button>
-                                                                        {isLast && isSel && (
-                                                                            <div
-                                                                                className="mt-2.5 p-3.5 rounded-xl bg-gray-50/90 border border-primary/20 shadow-xs animate-fade-in text-left"
-                                                                                onClick={(e) => e.stopPropagation()}
-                                                                            >
-                                                                                <label className="block text-[11px] font-bold text-gray-600 mb-2">
-                                                                                    Specify your answer:
-                                                                                </label>
-                                                                                <input
-                                                                                    type="text"
-                                                                                    value={customAdditionalText}
-                                                                                    onChange={(e) => {
-                                                                                        const newInputs = [...taskInputs];
-                                                                                        newInputs[i] = serializeDualInputState({
-                                                                                            choice: opt,
-                                                                                            selectedChoices: [opt],
-                                                                                            text: e.target.value
-                                                                                        });
-                                                                                        setTaskInputs(newInputs);
-                                                                                    }}
-                                                                                    placeholder="Type your answer here..."
-                                                                                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-xl text-gray-900 placeholder-gray-400 outline-none transition-all font-medium"
-                                                                                    autoFocus
-                                                                                />
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                        </div>
+                                                        <PollStepInput
+                                                            pollOptions={pollOptions}
+                                                            value={taskInputs[i] || ""}
+                                                            onChange={(newVal) => {
+                                                                const newInputs = [...taskInputs];
+                                                                newInputs[i] = newVal;
+                                                                setTaskInputs(newInputs);
+                                                            }}
+                                                            isMultiSelect={!!day1Content?.taskPollMultiSelect?.[i]}
+                                                            isArrange={!!day1Content?.taskPollArrange?.[i]}
+                                                            isAddEnabled={!!day1Content?.taskPollAdd?.[i]}
+                                                            isEditable={!!day1Content?.taskPollEditable?.[i]}
+                                                            isLabelEnabled={!!day1Content?.taskPollLabelEnabled?.[i]}
+                                                            labelOptions={getStepPollLabelOptions(day1Content, i, true)}
+                                                        />
                                                     );
                                                 })()}
                                             </div>
@@ -3086,24 +2790,7 @@ const SprintPreview: React.FC = () => {
                                                     })()}
                                                 </div>
                                             ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]")) ? (
-                                                (() => {
-                                                    let tags: string[] = [];
-                                                    const cleanVal = taskInputs[i] ? taskInputs[i].trim() : "";
-                                                    if (cleanVal.startsWith("[") && cleanVal.endsWith("]")) {
-                                                        try {
-                                                            tags = JSON.parse(cleanVal);
-                                                        } catch (e) {
-                                                            tags = [taskInputs[i]];
-                                                        }
-                                                    } else if (cleanVal) {
-                                                        tags = [cleanVal];
-                                                    }
-                                                    return tags.map((tag: string, tIndex: number) => (
-                                                        <span key={tIndex} className="inline-flex items-center px-2.5 py-1 text-xs font-semibold bg-primary/10 text-primary uppercase tracking-wider rounded-md">
-                                                            {tag}
-                                                        </span>
-                                                    ));
-                                                })()
+                                                <PollAnswerSummary value={taskInputs[i] || ""} />
                                             ) : (isLinkedTextStep(i) || isMultiTextStep(i)) && taskInputs[i]?.startsWith("{") ? (
                                                 <div className="space-y-2 w-full text-left font-medium">
                                                     {(() => {

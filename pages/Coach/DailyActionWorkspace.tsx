@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import LocalLogo from '../../components/LocalLogo';
 import CustomSelect from '../../components/CustomSelect';
 
-import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
+import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
 import { normalizeMultiTextDailyContent, sprintService } from '../../services/sprintService';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 
@@ -220,6 +220,9 @@ export default function DailyActionWorkspace({
     const safePollMultiSelect = Array.isArray((content as any).taskPollMultiSelect) ? (content as any).taskPollMultiSelect : [];
     const safePollArrange = Array.isArray((content as any).taskPollArrange) ? (content as any).taskPollArrange : [];
     const safePollAdd = Array.isArray((content as any).taskPollAdd) ? (content as any).taskPollAdd : [];
+    const safePollEditable = Array.isArray((content as any).taskPollEditable) ? (content as any).taskPollEditable : [];
+    const safePollLabelEnabled = Array.isArray((content as any).taskPollLabelEnabled) ? (content as any).taskPollLabelEnabled : [];
+    const safePollLabelOptions = Array.isArray((content as any).taskPollLabelOptions) ? (content as any).taskPollLabelOptions : [];
     const safeMetadataEnabled = Array.isArray((content as any).taskMetadataEnabled) ? (content as any).taskMetadataEnabled : [];
     const safeMetadataConfigs = Array.isArray((content as any).taskMetadataConfigs) ? (content as any).taskMetadataConfigs : [];
     const safePrerequisiteEnabled = Array.isArray((content as any).taskPrerequisiteEnabled) ? (content as any).taskPrerequisiteEnabled : [];
@@ -241,6 +244,9 @@ export default function DailyActionWorkspace({
         taskPollMultiSelect: safePollMultiSelect,
         taskPollArrange: safePollArrange,
         taskPollAdd: safePollAdd,
+        taskPollEditable: safePollEditable,
+        taskPollLabelEnabled: safePollLabelEnabled,
+        taskPollLabelOptions: safePollLabelOptions,
         taskMetadataEnabled: safeMetadataEnabled,
         taskMetadataConfigs: safeMetadataConfigs,
         taskPrerequisiteEnabled: safePrerequisiteEnabled,
@@ -353,6 +359,9 @@ export default function DailyActionWorkspace({
         taskPollMultiSelect: spliceArr(dayContent.taskPollMultiSelect),
         taskPollArrange: spliceArr(dayContent.taskPollArrange),
         taskPollAdd: spliceArr(dayContent.taskPollAdd),
+        taskPollEditable: spliceArr(dayContent.taskPollEditable),
+        taskPollLabelEnabled: spliceArr(dayContent.taskPollLabelEnabled),
+        taskPollLabelOptions: spliceArr(dayContent.taskPollLabelOptions),
         taskMetadataEnabled: spliceArr(dayContent.taskMetadataEnabled),
         taskMetadataConfigs: spliceArr(dayContent.taskMetadataConfigs),
         taskPrerequisiteEnabled: spliceArr(dayContent.taskPrerequisiteEnabled),
@@ -424,6 +433,9 @@ export default function DailyActionWorkspace({
       dayContent.taskPollMultiSelect = reorderArr(dayContent.taskPollMultiSelect);
       dayContent.taskPollArrange = reorderArr(dayContent.taskPollArrange);
       dayContent.taskPollAdd = reorderArr(dayContent.taskPollAdd);
+      dayContent.taskPollEditable = reorderArr(dayContent.taskPollEditable);
+      dayContent.taskPollLabelEnabled = reorderArr(dayContent.taskPollLabelEnabled);
+      dayContent.taskPollLabelOptions = reorderArr(dayContent.taskPollLabelOptions);
       dayContent.taskMetadataEnabled = reorderArr(dayContent.taskMetadataEnabled);
       dayContent.taskMetadataConfigs = reorderArr(dayContent.taskMetadataConfigs);
       dayContent.taskPrerequisiteEnabled = reorderArr(dayContent.taskPrerequisiteEnabled);
@@ -812,6 +824,32 @@ export default function DailyActionWorkspace({
     while (addArr.length <= index) addArr.push(false);
     addArr[index] = !addArr[index];
     updateFieldForDay(dayNum, 'taskPollAdd', addArr);
+  };
+
+  const handleTogglePollEditable = (dayNum: number, index: number) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const editArr = [...(dayContent.taskPollEditable || [])];
+    while (editArr.length <= index) editArr.push(false);
+    editArr[index] = !editArr[index];
+    updateFieldForDay(dayNum, 'taskPollEditable', editArr);
+  };
+
+  const handleTogglePollLabel = (dayNum: number, index: number) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const lblArr = [...(dayContent.taskPollLabelEnabled || [])];
+    while (lblArr.length <= index) lblArr.push(false);
+    lblArr[index] = !lblArr[index];
+    updateFieldForDay(dayNum, 'taskPollLabelEnabled', lblArr);
+  };
+
+  const handleTaskPollLabelOptionChange = (dayNum: number, index: number, labelIndex: number, value: string) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const allOpts = [...(dayContent.taskPollLabelOptions || [])];
+    while (allOpts.length <= index) allOpts.push(JSON.stringify(['', '', '', '']));
+    const currentLabels = getStepPollLabelOptions(dayContent, index, false);
+    currentLabels[labelIndex] = value;
+    allOpts[index] = JSON.stringify(currentLabels);
+    updateFieldForDay(dayNum, 'taskPollLabelOptions', allOpts);
   };
 
   const handleToggleStepMetadata = (dayNum: number, index: number) => {
@@ -3450,7 +3488,7 @@ export default function DailyActionWorkspace({
                             >
                               <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollMultiSelect?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
                             </button>
-                            <span className="text-xs font-black text-gray-700 select-none cursor-help">Multi-Select</span>
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Multi-Select</span>
                           </div>
                           <div className="flex items-center gap-2">
                             <button
@@ -3464,7 +3502,7 @@ export default function DailyActionWorkspace({
                             >
                               <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollArrange?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
                             </button>
-                            <span className="text-xs font-black text-gray-700 select-none cursor-help">Arrange</span>
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Arrange</span>
                           </div>
                           <div className="flex items-center gap-2">
                             <button
@@ -3478,14 +3516,62 @@ export default function DailyActionWorkspace({
                             >
                               <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollAdd?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
                             </button>
-                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5">
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5 whitespace-nowrap">
                               Add
-                              {dayContent.taskPollAdd?.[activeIdx] && (
-                                <span className="w-2 h-2 rounded-full bg-red-500 inline-block animate-pulse" />
-                              )}
                             </span>
                           </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDay(dayNum);
+                                handleTogglePollEditable(dayNum, activeIdx);
+                              }}
+                              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${dayContent.taskPollEditable?.[activeIdx] ? 'bg-amber-500 justify-end' : 'bg-gray-200 justify-start'}`}
+                              title="Edit: Show an edit icon beside each poll option so participants can rename or edit options before selecting."
+                            >
+                              <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollEditable?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
+                            </button>
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Edit</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDay(dayNum);
+                                handleTogglePollLabel(dayNum, activeIdx);
+                              }}
+                              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${dayContent.taskPollLabelEnabled?.[activeIdx] ? 'bg-emerald-600 justify-end' : 'bg-gray-200 justify-start'}`}
+                              title="Label: Configure 4 classification labels displayed horizontally below each poll option for participants to classify each choice."
+                            >
+                              <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollLabelEnabled?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
+                            </button>
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Label</span>
+                          </div>
                         </div>
+
+                        {dayContent.taskPollLabelEnabled?.[activeIdx] && (
+                          <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-xl p-2.5 space-y-2 animate-fade-in mb-2">
+                            <span className="text-[11px] font-bold text-emerald-900 block">
+                              Classification Labels (4 options shown horizontally below each poll option)
+                            </span>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                              {getStepPollLabelOptions(dayContent, activeIdx, false).map((lblVal, lblIdx) => (
+                                <input
+                                  key={lblIdx}
+                                  type="text"
+                                  value={lblVal}
+                                  onChange={(e) => {
+                                    setSelectedDay(dayNum);
+                                    handleTaskPollLabelOptionChange(dayNum, activeIdx, lblIdx, e.target.value);
+                                  }}
+                                  placeholder={`Label ${lblIdx + 1}`}
+                                  className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all"
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         {(dayContent.taskMetadataEnabled?.[activeIdx] && (dayContent.taskMetadataConfigs?.[activeIdx]?.mode === 'receive' || !dayContent.taskMetadataConfigs?.[activeIdx]?.mode)) && (
                           <div className="bg-amber-50/75 text-amber-900 border border-amber-200/80 rounded-xl p-2.5 text-xs font-semibold animate-fade-in flex flex-col gap-1 text-left">

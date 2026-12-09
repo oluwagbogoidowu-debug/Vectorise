@@ -27,6 +27,7 @@ import SprintCompletionModal from '../../components/SprintCompletionModal';
 import { SwitchModeModal, hasMultipleModes } from '../../components/SwitchModeModal';
 import TagInput from '../../components/TagInput';
 import { GoingLiveSetupFields, defaultLaunchIsoDate, validateLaunchConfig } from '../../components/LaunchConfigModal';
+import { PollStepInput } from '../../src/components/PollStepInput';
 
 const extractYouTubeId = (url: string): string | null => {
   if (!url) return null;
@@ -64,7 +65,7 @@ import LocalLogo from '../../components/LocalLogo';
 import { generateMovePDF, generateMoveDOC, generateSprintCurriculumPDF, generateSprintCurriculumDOC } from '../../utils/pdfGenerator';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 import { resolveSprintPricingTiers } from '../../utils/pricingTiers';
-import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
+import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
 
 const SUPPORTED_CURRENCIES = ["NGN", "USD", "GHS", "KES"];
 const customPrompt = (window as any).prompt;
@@ -1061,6 +1062,18 @@ const EditSprint: React.FC = () => {
       ? (content as any).taskPollAdd
       : [];
 
+    const safePollEditable = Array.isArray((content as any).taskPollEditable)
+      ? (content as any).taskPollEditable
+      : [];
+
+    const safePollLabelEnabled = Array.isArray((content as any).taskPollLabelEnabled)
+      ? (content as any).taskPollLabelEnabled
+      : [];
+
+    const safePollLabelOptions = Array.isArray((content as any).taskPollLabelOptions)
+      ? (content as any).taskPollLabelOptions
+      : [];
+
     const safeSpread = Array.isArray((content as any).taskSpread)
       ? (content as any).taskSpread
       : [];
@@ -1132,6 +1145,9 @@ const EditSprint: React.FC = () => {
         taskPollMultiSelect: safePollMultiSelect,
         taskPollArrange: safePollArrange,
         taskPollAdd: safePollAdd,
+        taskPollEditable: safePollEditable,
+        taskPollLabelEnabled: safePollLabelEnabled,
+        taskPollLabelOptions: safePollLabelOptions,
         taskSpread: safeSpread,
         taskPrerequisiteEnabled: safePrerequisiteEnabled,
         taskPrerequisiteConfigs: safePrerequisiteConfigs,
@@ -2181,6 +2197,82 @@ const EditSprint: React.FC = () => {
     setSaveStatus('idle');
   };
 
+  const handleTogglePollEditable = (index: number) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const currentEditable = Array.isArray(updatedDailyContent[existingContentIndex].taskPollEditable)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollEditable || [])]
+            : [];
+
+        while (currentEditable.length <= index) {
+            currentEditable.push(false);
+        }
+        currentEditable[index] = !currentEditable[index];
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollEditable: currentEditable
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
+  const handleTogglePollLabel = (index: number) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const currentLabelEnabled = Array.isArray(updatedDailyContent[existingContentIndex].taskPollLabelEnabled)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollLabelEnabled || [])]
+            : [];
+
+        while (currentLabelEnabled.length <= index) {
+            currentLabelEnabled.push(false);
+        }
+        currentLabelEnabled[index] = !currentLabelEnabled[index];
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollLabelEnabled: currentLabelEnabled
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
+  const handleTaskPollLabelOptionChange = (promptIndex: number, labelIndex: number, value: string) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const existingArr = Array.isArray(updatedDailyContent[existingContentIndex].taskPollLabelOptions)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollLabelOptions || [])]
+            : [];
+        while (existingArr.length <= promptIndex) {
+            existingArr.push(JSON.stringify(['', '', '', '']));
+        }
+        const currentLabels = getStepPollLabelOptions(updatedDailyContent[existingContentIndex], promptIndex, false);
+        currentLabels[labelIndex] = value;
+        existingArr[promptIndex] = JSON.stringify(currentLabels);
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollLabelOptions: existingArr
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
   const handleToggleSpread = (index: number) => {
     setSprint(prev => {
         if (!prev) return null;
@@ -2451,6 +2543,19 @@ const EditSprint: React.FC = () => {
         currentMultiTextLinks.splice(index, deleteCount);
         currentSpread.splice(index, deleteCount);
         currentPollLinks.splice(index, deleteCount);
+
+        const spliceOptArr = <T,>(arr: T[] | undefined): T[] | undefined => {
+            if (!Array.isArray(arr)) return arr;
+            const copy = [...arr];
+            if (copy.length > index) copy.splice(index, deleteCount);
+            return copy;
+        };
+        const currentPollMulti = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollMultiSelect);
+        const currentPollArrange = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollArrange);
+        const currentPollAdd = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollAdd);
+        const currentPollEditable = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollEditable);
+        const currentPollLabelEnabled = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollLabelEnabled);
+        const currentPollLabelOptions = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollLabelOptions);
         
         if (index > 0 && currentLinked.length >= index && currentLinked[index - 1]) {
             currentLinked[index - 1] = false;
@@ -2501,7 +2606,13 @@ const EditSprint: React.FC = () => {
               taskMultiTextLinks: currentMultiTextLinks,
               taskSpread: currentSpread,
               taskLinkedSources: currentLinkedSources,
-              taskPollOptionLinks: currentPollLinks
+              taskPollOptionLinks: currentPollLinks,
+              taskPollMultiSelect: currentPollMulti,
+              taskPollArrange: currentPollArrange,
+              taskPollAdd: currentPollAdd,
+              taskPollEditable: currentPollEditable,
+              taskPollLabelEnabled: currentPollLabelEnabled,
+              taskPollLabelOptions: currentPollLabelOptions
           };
         } else {
           updatedDailyContent.push({
@@ -3870,136 +3981,19 @@ const EditSprint: React.FC = () => {
                       ? Array.from(new Set([...linkedTags, ...optionsList])).filter(Boolean)
                       : optionsList.filter(Boolean);
 
-                    const isMultiSelect = !!currentContent.taskPollMultiSelect?.[i];
-                    const isAddSet = !!currentContent.taskPollAdd?.[i];
-                    let selectedOpts: string[] = [];
-                    try {
-                      const val = previewInputs[i] || '';
-                      if (val.startsWith('[')) {
-                        selectedOpts = JSON.parse(val);
-                      } else if (val) {
-                        selectedOpts = [val];
-                      }
-                    } catch (e) {}
-
-                    if (allOptions.length === 0) {
-                      return (
-                        <div className="p-4 text-center text-xs text-gray-400 font-semibold italic bg-gray-50 border border-gray-100 rounded-2xl">
-                          No poll options defined yet.
-                        </div>
-                      );
-                    }
-
-                    if (allOptions.length > 6) {
-                      const lastOpt = allOptions[allOptions.length - 1];
-                      const isLastSel = isMultiSelect ? selectedOpts.includes(lastOpt) : (previewInputs[i] === lastOpt);
-                      return (
-                        <div className="space-y-3 w-full">
-                          <div className="flex flex-wrap gap-2 w-full">
-                            {allOptions.map((opt, idx) => {
-                              const isSel = isMultiSelect ? selectedOpts.includes(opt) : (previewInputs[i] === opt);
-                              return (
-                                <button
-                                  key={idx}
-                                  type="button"
-                                  onClick={() => {
-                                    if (isMultiSelect) {
-                                      const next = selectedOpts.includes(opt)
-                                        ? selectedOpts.filter(o => o !== opt)
-                                        : [...selectedOpts, opt];
-                                      setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
-                                    } else {
-                                      setPreviewInputs(prev => ({ ...prev, [i]: opt }));
-                                    }
-                                  }}
-                                  className={`px-4 py-2.5 rounded-full text-xs font-black uppercase tracking-widest transition-all border cursor-pointer ${
-                                    isSel
-                                      ? 'bg-primary text-white border-primary shadow-md'
-                                      : 'bg-gray-50 border-gray-100 text-gray-500 hover:bg-gray-100 hover:text-gray-700'
-                                  }`}
-                                >
-                                  {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {isAddSet && isLastSel && (
-                            <div className="p-4 rounded-2xl bg-gray-50/90 border border-primary/20 text-left">
-                              <label className="block text-xs font-bold text-gray-600 mb-2">
-                                {isMultiSelect ? 'Add items for this option:' : 'Specify your answer:'}
-                              </label>
-                              <input
-                                type="text"
-                                placeholder={isMultiSelect ? 'Type one answer at a time and press Enter...' : 'Type your answer here...'}
-                                className="w-full px-3.5 py-2.5 text-sm bg-white border border-gray-200 rounded-xl text-gray-700 outline-none focus:border-primary"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    }
-
                     return (
-                      <div className="space-y-3 w-full">
-                        {isMultiSelect && (
-                          <p className="text-xs font-black uppercase text-primary tracking-widest pl-1">
-                            Select one or more:
-                          </p>
-                        )}
-                        {allOptions.map((opt, idx) => {
-                          const isSel = isMultiSelect ? selectedOpts.includes(opt) : (previewInputs[i] === opt);
-                          const isLastOption = isAddSet && idx === allOptions.length - 1;
-                          return (
-                            <div key={idx} className="w-full">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isMultiSelect) {
-                                    const next = selectedOpts.includes(opt)
-                                      ? selectedOpts.filter(o => o !== opt)
-                                      : [...selectedOpts, opt];
-                                    setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
-                                  } else {
-                                    setPreviewInputs(prev => ({ ...prev, [i]: opt }));
-                                  }
-                                }}
-                                className={`w-full py-4 px-5 rounded-2xl text-base font-bold transition-all text-left border flex items-center justify-between cursor-pointer ${
-                                  isSel
-                                    ? 'bg-primary/10 border-primary text-primary'
-                                    : 'bg-white border-primary/10 hover:border-primary/30 text-gray-700'
-                                }`}
-                              >
-                                <span>{String.fromCharCode(65 + idx)}. {opt}</span>
-                                {isMultiSelect ? (
-                                  <div className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${isSel ? 'border-primary bg-primary text-white' : 'border-gray-300 bg-white'}`}>
-                                    {isSel && (
-                                      <svg className="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                      </svg>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${isSel ? 'border-primary bg-primary' : 'border-gray-300 bg-white'}`}>
-                                    {isSel && <div className="w-2 h-2 rounded-full bg-white" />}
-                                  </div>
-                                )}
-                              </button>
-                              {isLastOption && isSel && (
-                                <div className="mt-2.5 p-4 rounded-2xl bg-gray-50/90 border border-primary/20 text-left">
-                                  <label className="block text-xs font-bold text-gray-600 mb-2">
-                                    {isMultiSelect ? 'Add items for this option:' : 'Specify your answer:'}
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder={isMultiSelect ? 'Type one answer at a time and press Enter...' : 'Type your answer here...'}
-                                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-gray-200 rounded-xl text-gray-700 outline-none focus:border-primary"
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+                      <PollStepInput
+                        pollOptions={allOptions}
+                        value={previewInputs[i] || ''}
+                        onChange={(newVal) => setPreviewInputs(prev => ({ ...prev, [i]: newVal }))}
+                        isMultiSelect={!!currentContent.taskPollMultiSelect?.[i]}
+                        isArrange={!!currentContent.taskPollArrange?.[i]}
+                        isAddEnabled={!!currentContent.taskPollAdd?.[i]}
+                        isEditable={!!currentContent.taskPollEditable?.[i]}
+                        isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
+                        labelOptions={getStepPollLabelOptions(currentContent, i, true)}
+                        isFullBleed={true}
+                      />
                     );
                   }
 
@@ -6629,7 +6623,7 @@ const EditSprint: React.FC = () => {
                                             )}
                                             {activeInputType === 'poll' && (
                                                 <div className="mt-3 pl-2 border-l-2 border-primary/20 space-y-2">
-                                                    <div className="flex items-center gap-6 mb-3 bg-white p-2.5 rounded-xl border border-gray-100 shadow-[0_1px_2px_rgba(0,0,0,0.02)] flex-wrap">
+                                                    <div className="flex items-center gap-5 mb-3 bg-white p-2.5 rounded-xl border border-gray-100 shadow-[0_1px_2px_rgba(0,0,0,0.02)] flex-wrap">
                                                         <div className="flex items-center gap-2">
                                                             <button
                                                                 type="button"
@@ -6639,7 +6633,7 @@ const EditSprint: React.FC = () => {
                                                             >
                                                                 <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollMultiSelect?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
                                                             </button>
-                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help">Multi-Select</span>
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Multi-Select</span>
                                                         </div>
                                                         <div className="flex items-center gap-2">
                                                             <button
@@ -6650,7 +6644,7 @@ const EditSprint: React.FC = () => {
                                                             >
                                                                 <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollArrange?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
                                                             </button>
-                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help">Arrange</span>
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Arrange</span>
                                                         </div>
                                                         <div className="flex items-center gap-2">
                                                             <button
@@ -6661,14 +6655,55 @@ const EditSprint: React.FC = () => {
                                                             >
                                                                 <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollAdd?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
                                                             </button>
-                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5">
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help flex items-center gap-1.5 whitespace-nowrap">
                                                                 Add
-                                                                {currentContent.taskPollAdd?.[index] && (
-                                                                    <span className="w-2 h-2 rounded-full bg-red-500 inline-block animate-pulse" />
-                                                                )}
                                                             </span>
                                                         </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleTogglePollEditable(index)}
+                                                                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollEditable?.[index] ? 'bg-amber-500 justify-end' : 'bg-gray-200 justify-start'}`}
+                                                                title="Edit: Show an edit icon beside each poll option so participants can rename or edit options before selecting."
+                                                            >
+                                                                <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollEditable?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
+                                                            </button>
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Edit</span>
+                                                        </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleTogglePollLabel(index)}
+                                                                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollLabelEnabled?.[index] ? 'bg-emerald-600 justify-end' : 'bg-gray-200 justify-start'}`}
+                                                                title="Label: Configure 4 classification labels displayed horizontally below each poll option for participants to classify each choice."
+                                                            >
+                                                                <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollLabelEnabled?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
+                                                            </button>
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Label</span>
+                                                        </div>
                                                     </div>
+
+                                                    {currentContent.taskPollLabelEnabled?.[index] && (
+                                                        <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-xl p-3 space-y-2 animate-fade-in">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-[11px] font-bold text-emerald-900">
+                                                                    Classification Labels (4 options shown horizontally below each poll option)
+                                                                </span>
+                                                            </div>
+                                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                                {getStepPollLabelOptions(currentContent, index, false).map((lblVal, lblIdx) => (
+                                                                    <input
+                                                                        key={lblIdx}
+                                                                        type="text"
+                                                                        value={lblVal}
+                                                                        onChange={(e) => handleTaskPollLabelOptionChange(index, lblIdx, e.target.value)}
+                                                                        placeholder={`Label ${lblIdx + 1}`}
+                                                                        className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 rounded-lg text-xs font-semibold text-gray-800 outline-none transition-all"
+                                                                    />
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                     <div className="space-y-4">
                                                         {isLinkedFromPrevious ? (
                                                             <div className="bg-indigo-50/75 text-indigo-900 border border-indigo-150 rounded-xl p-3 text-xs font-semibold animate-fade-in flex flex-col gap-1 text-left">
@@ -7342,156 +7377,6 @@ const EditSprint: React.FC = () => {
                                             
                                             const isMultiSelect = !!currentContent.taskPollMultiSelect?.[i];
                                             const isAddSet = !!currentContent.taskPollAdd?.[i];
-                                            let selectedOpts: string[] = [];
-                                            try {
-                                                const val = previewInputs[i] || '';
-                                                if (val.startsWith("[")) {
-                                                    selectedOpts = JSON.parse(val);
-                                                } else if (val) {
-                                                    selectedOpts = [val];
-                                                }
-                                            } catch (e) {}
-
-                                            const renderPollButtons = () => {
-                                                if (allOptions.length === 0) {
-                                                    return (
-                                                        <div className="p-3 text-center text-xs text-gray-400 font-semibold italic bg-white border border-gray-100 rounded-xl">
-                                                            No poll options defined yet.
-                                                        </div>
-                                                    );
-                                                }
-
-                                                if (allOptions.length > 6) {
-                                                    const lastOpt = allOptions[allOptions.length - 1];
-                                                    const isLastSel = isMultiSelect ? selectedOpts.includes(lastOpt) : (previewInputs[i] === lastOpt);
-                                                    return (
-                                                        <div className="space-y-2 w-full">
-                                                            <div className="flex flex-wrap gap-1.5 w-full">
-                                                                {allOptions.map((opt, idx) => {
-                                                                    const isSel = isMultiSelect ? selectedOpts.includes(opt) : (previewInputs[i] === opt);
-                                                                    const isLastOption = isAddSet && (idx === allOptions.length - 1);
-                                                                    return (
-                                                                        <button
-                                                                            key={idx}
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                if (isMultiSelect) {
-                                                                                    let newSelected: string[];
-                                                                                    if (selectedOpts.includes(opt)) {
-                                                                                        newSelected = selectedOpts.filter(o => o !== opt);
-                                                                                    } else {
-                                                                                        newSelected = [...selectedOpts, opt];
-                                                                                    }
-                                                                                    setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(newSelected) }));
-                                                                                } else {
-                                                                                    setPreviewInputs(prev => ({ ...prev, [i]: opt }));
-                                                                                }
-                                                                            }}
-                                                                            className={`px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest transition-all border cursor-pointer inline-flex items-center gap-1.5 ${
-                                                                                isSel 
-                                                                                    ? "bg-primary text-white border-primary shadow-md scale-95" 
-                                                                                    : "bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-                                                                            }`}
-                                                                        >
-                                                                            <span>{opt}</span>
-                                                                            {isLastOption && (
-                                                                                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0 animate-pulse" title="Add Option enabled" />
-                                                                            )}
-                                                                        </button>
-                                                                    );
-                                                                })}
-                                                            </div>
-                                                            {isAddSet && isLastSel && (
-                                                                <div className="mt-2 p-2.5 bg-red-50/50 border border-red-100 rounded-xl animate-fade-in text-left">
-                                                                    <span className="text-[10px] font-black uppercase text-red-500 tracking-wider block mb-1">
-                                                                        {isMultiSelect ? 'Tag Input (Active for participants)' : 'Text Input (Active for participants)'}
-                                                                    </span>
-                                                                    <input
-                                                                        type="text"
-                                                                        disabled
-                                                                        placeholder={isMultiSelect ? "Type one answer at a time and press Enter to add more...." : "Type your answer here..."}
-                                                                        className="w-full px-3 py-1.5 text-xs bg-white border border-gray-200 rounded-lg text-gray-500"
-                                                                    />
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    );
-                                                }
-
-                                                return (
-                                                    <div className="space-y-2 w-full">
-                                                        {allOptions.map((opt, idx) => {
-                                                            const isSel = isMultiSelect ? selectedOpts.includes(opt) : (previewInputs[i] === opt);
-                                                            const isLastOption = isAddSet && (idx === allOptions.length - 1);
-                                                            return (
-                                                                <div key={idx} className="w-full">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            if (isMultiSelect) {
-                                                                                let newSelected: string[];
-                                                                                if (selectedOpts.includes(opt)) {
-                                                                                    newSelected = selectedOpts.filter(o => o !== opt);
-                                                                                } else {
-                                                                                    newSelected = [...selectedOpts, opt];
-                                                                                }
-                                                                                setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(newSelected) }));
-                                                                            } else {
-                                                                                setPreviewInputs(prev => ({ ...prev, [i]: opt }));
-                                                                            }
-                                                                        }}
-                                                                        className={`w-full py-3 px-4 rounded-xl text-sm font-bold transition-all text-left border flex items-center justify-between cursor-pointer ${
-                                                                            isSel 
-                                                                                ? "bg-primary/10 border-primary text-primary shadow-sm" 
-                                                                                : "bg-white border-primary/10 hover:border-primary/30 text-gray-700"
-                                                                        }`}
-                                                                        >
-                                                                            <span className="flex items-center gap-2">
-                                                                                <span>{String.fromCharCode(65 + idx)}. {opt}</span>
-                                                                                {isLastOption && (
-                                                                                    <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 animate-pulse" title="Add Option enabled" />
-                                                                                )}
-                                                                            </span>
-                                                                            {isMultiSelect ? (
-                                                                                <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
-                                                                                    isSel ? "border-primary bg-primary text-white" : "border-gray-300 bg-white"
-                                                                                }`}>
-                                                                                    {isSel && (
-                                                                                        <svg className="w-2.5 h-2.5 text-white animate-fade-in" fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24">
-                                                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                                                                        </svg>
-                                                                                    )}
-                                                                                </div>
-                                                                            ) : (
-                                                                                <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                                                                                    isSel ? "border-primary bg-primary" : "border-gray-300 bg-white"
-                                                                                }`}>
-                                                                                    {isSel && (
-                                                                                        <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                                                                                    )}
-                                                                                </div>
-                                                                            )}
-                                                                        </button>
-                                                                        {isLastOption && isSel && (
-                                                                            <div className="mt-2 p-2.5 bg-red-50/50 border border-red-100 rounded-xl animate-fade-in text-left">
-                                                                                <span className="text-[10px] font-black uppercase text-red-500 tracking-wider block mb-1">
-                                                                                    {isMultiSelect ? 'Tag Input (Active for participants)' : 'Text Input (Active for participants)'}
-                                                                                </span>
-                                                                                <input
-                                                                                    type="text"
-                                                                                    disabled
-                                                                                    placeholder={isMultiSelect ? "Type one answer at a time and press Enter to add more...." : "Type your answer here..."}
-                                                                                    className="w-full px-3 py-1.5 text-xs bg-white border border-gray-200 rounded-lg text-gray-500"
-                                                                                />
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                        </div>
-                                                );
-                                            };
-
                                             return (
                                                 <div className="space-y-3 bg-indigo-50/5 border border-indigo-100/60 rounded-2xl p-4 text-left animate-fade-in">
                                                     <div className="flex items-center justify-between text-indigo-900/40 text-[10px] font-black uppercase tracking-wide">
@@ -7499,7 +7384,17 @@ const EditSprint: React.FC = () => {
                                                         {isMultiSelect && <span className="text-primary font-black uppercase tracking-widest text-[9px]">☑️ Multi-Select</span>}
                                                     </div>
                                                     <div className="space-y-2">
-                                                        {renderPollButtons()}
+                                                        <PollStepInput
+                                                            pollOptions={allOptions}
+                                                            value={previewInputs[i] || ''}
+                                                            onChange={(newVal) => setPreviewInputs(prev => ({ ...prev, [i]: newVal }))}
+                                                            isMultiSelect={isMultiSelect}
+                                                            isArrange={!!currentContent.taskPollArrange?.[i]}
+                                                            isAddEnabled={isAddSet}
+                                                            isEditable={!!currentContent.taskPollEditable?.[i]}
+                                                            isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
+                                                            labelOptions={getStepPollLabelOptions(currentContent, i, true)}
+                                                        />
                                                     </div>
                                                 </div>
                                             );
@@ -7873,6 +7768,9 @@ const EditSprint: React.FC = () => {
                   handleContentChange('taskPollMultiSelect', []);
                   handleContentChange('taskPollArrange', []);
                   handleContentChange('taskPollAdd', []);
+                  handleContentChange('taskPollEditable', []);
+                  handleContentChange('taskPollLabelEnabled', []);
+                  handleContentChange('taskPollLabelOptions', []);
                   handleContentChange('taskMultiTextLabels', []);
                   handleContentChange('taskLinkedToNext', []);
                   handleContentChange('taskLinkedSources', []);

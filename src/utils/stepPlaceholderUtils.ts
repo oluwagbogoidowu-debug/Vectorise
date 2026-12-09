@@ -947,7 +947,22 @@ export interface DualInputState {
   choice: string;
   selectedChoices: string[];
   text: string;
+  optionLabels?: Record<string, string>;
+  optionEdits?: Record<string, string>;
 }
+
+const cleanPlainStringMap = (raw: any): Record<string, string> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, string> = {};
+  Object.entries(raw).forEach(([k, v]) => {
+    const key = String(k).trim();
+    const val = v !== undefined && v !== null ? String(v).trim() : '';
+    if (key && val) {
+      result[key] = val;
+    }
+  });
+  return result;
+};
 
 export function parseDualInputState(rawVal?: string | null): DualInputState {
   if (!rawVal || typeof rawVal !== 'string') {
@@ -971,7 +986,15 @@ export function parseDualInputState(rawVal?: string | null): DualInputState {
           selectedChoices = [choice];
         }
         const text = typeof parsed.text === 'string' ? parsed.text : (typeof parsed.answer === 'string' ? parsed.answer : '');
-        return { choice: choice || (selectedChoices[0] || ''), selectedChoices, text };
+        const optionLabels = cleanPlainStringMap(parsed.optionLabels);
+        const optionEdits = cleanPlainStringMap(parsed.optionEdits);
+        return {
+          choice: choice || (selectedChoices[0] || ''),
+          selectedChoices,
+          text,
+          ...(Object.keys(optionLabels).length > 0 ? { optionLabels } : {}),
+          ...(Object.keys(optionEdits).length > 0 ? { optionEdits } : {})
+        };
       }
     } catch (e) {}
   }
@@ -987,20 +1010,32 @@ export function parseDualInputState(rawVal?: string | null): DualInputState {
   return { choice: trimmed, selectedChoices: [trimmed], text: trimmed };
 }
 
-export function serializeDualInputState(state: { choice?: string; selectedChoices?: string[]; text?: string }): string {
+export function serializeDualInputState(state: {
+  choice?: string;
+  selectedChoices?: string[];
+  text?: string;
+  optionLabels?: Record<string, string>;
+  optionEdits?: Record<string, string>;
+}): string {
   const choice = state.choice || (state.selectedChoices && state.selectedChoices.length > 0 ? state.selectedChoices[0] : '');
   const selectedChoices = state.selectedChoices || (choice ? [choice] : []);
   const text = (state.text !== undefined && state.text !== null) ? state.text : '';
-  
-  if (!choice && selectedChoices.length === 0 && !text) {
+  const optionLabels = cleanPlainStringMap(state.optionLabels);
+  const optionEdits = cleanPlainStringMap(state.optionEdits);
+  const hasLabels = Object.keys(optionLabels).length > 0;
+  const hasEdits = Object.keys(optionEdits).length > 0;
+
+  if (!choice && selectedChoices.length === 0 && !text && !hasLabels && !hasEdits) {
     return '';
   }
-  
+
   return JSON.stringify({
     choice,
     choices: selectedChoices,
     selectedChoices,
-    text
+    text,
+    ...(hasLabels ? { optionLabels } : {}),
+    ...(hasEdits ? { optionEdits } : {})
   });
 }
 
@@ -1693,7 +1728,10 @@ export function resolveProgressiveStepSelections(
             if (list.length > 0) {
               return Array.from(new Set(list));
             }
-            return Object.values(parsed).map(s => String(s).trim()).filter(Boolean);
+            if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
+              return Object.keys(parsed.optionLabels).map(k => String(k).trim()).filter(Boolean);
+            }
+            return Object.values(parsed).filter((v): v is string => typeof v === 'string').map(s => s.trim()).filter(Boolean);
           }
         } catch (e) {}
       }
@@ -2333,6 +2371,10 @@ export function formatInterpolatedText(
                 if (Array.isArray(parsed.selectedChoices)) list.push(...parsed.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean));
                 if (list.length > 0) {
                   items = Array.from(new Set(list));
+                } else if (parsed.optionLabels && typeof parsed.optionLabels === 'object' && Object.keys(parsed.optionLabels).length > 0) {
+                  items = Object.entries(parsed.optionLabels)
+                    .filter(([opt, lbl]) => Boolean(opt && lbl))
+                    .map(([opt, lbl]) => `${opt} (${lbl})`);
                 } else {
                   items = Object.values(parsed).filter((v): v is string => typeof v === 'string' && Boolean(v));
                 }
@@ -2683,6 +2725,32 @@ export function getAllStepPollOptions(
   return Array.from(new Set(allOpts));
 }
 
+/**
+ * Extracts the 4-slot classification label array (as raw strings) for a poll step.
+ * Pass `onlyNonEmpty = true` when rendering participant selection buttons.
+ */
+export function getStepPollLabelOptions(
+  dayContent: any,
+  stepIdx: number,
+  onlyNonEmpty: boolean = false
+): string[] {
+  const raw = dayContent?.taskPollLabelOptions?.[stepIdx];
+  let labels: string[] = ['', '', '', ''];
+  if (Array.isArray(raw)) {
+    labels = raw.map((v: any) => (v !== undefined && v !== null ? String(v) : ''));
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        labels = parsed.map((v: any) => (v !== undefined && v !== null ? String(v) : ''));
+      }
+    } catch (e) {}
+  }
+  while (labels.length < 4) labels.push('');
+  labels = labels.slice(0, 4);
+  return onlyNonEmpty ? labels.map(l => l.trim()).filter(Boolean) : labels;
+}
+
 export function getStepMultiTextLabels(
   dayContent: any,
   stepIdx: number,
@@ -2831,7 +2899,10 @@ export function resolveStepVersionIndex(
             if (typeof parsed.text === 'string' && parsed.text) list.push(parsed.text);
             if (typeof parsed.answer === 'string' && parsed.answer) list.push(parsed.answer);
             if (list.length > 0) return Array.from(new Set(list));
-            return Object.values(parsed).map(s => String(s).trim()).filter(Boolean);
+            if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
+              return Object.keys(parsed.optionLabels).map(s => String(s).trim()).filter(Boolean);
+            }
+            return Object.values(parsed).filter((v): v is string => typeof v === 'string').map(s => s.trim()).filter(Boolean);
           }
         } catch (e) {}
       }
@@ -3083,7 +3154,12 @@ export function isStepVisibleForSprint(
 
       let selectedOptions: string[] = [];
       try {
-        if (typeof selection === 'string' && selection.startsWith("[")) {
+        if (typeof selection === 'string' && selection.trim().startsWith('{')) {
+          const dual = parseDualInputState(selection);
+          selectedOptions = dual.selectedChoices.length > 0
+            ? dual.selectedChoices
+            : (dual.choice ? [dual.choice] : []);
+        } else if (typeof selection === 'string' && selection.startsWith("[")) {
           selectedOptions = JSON.parse(selection);
         } else {
           selectedOptions = [String(selection)];
@@ -3248,7 +3324,10 @@ export function isStepVisibleForSprint(
           if (strVal.startsWith('[')) {
             userChoices = JSON.parse(strVal);
           } else if (strVal.startsWith('{')) {
-            userChoices = Object.values(JSON.parse(strVal));
+            const dual = parseDualInputState(strVal);
+            userChoices = dual.selectedChoices.length > 0
+              ? dual.selectedChoices
+              : (dual.choice ? [dual.choice] : Object.values(JSON.parse(strVal)).filter((v): v is string => typeof v === 'string'));
           } else if (strVal) {
             userChoices = [strVal];
           }
