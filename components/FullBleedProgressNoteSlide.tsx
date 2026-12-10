@@ -29,6 +29,184 @@ interface ParsedProgressNote {
   sections: ParsedAccordionSection[];
 }
 
+const STEP_REPORT_HEADING_REGEX = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
+
+const isStructuredProgressReport = (rawText: string): boolean => {
+  if (!rawText) return false;
+  if (/`[^`]+`/.test(rawText)) return true;
+  const lines = rawText.split(/\r?\n/);
+  if (lines.some((line) => STEP_REPORT_HEADING_REGEX.test(line.trim()))) return true;
+  if (/^\s*#{1,4}\s+\S+/m.test(rawText)) return true;
+  if (/^\s*\{(?:\s*[dDmM](?:ay|ove)?\s*\d+\s+)?\s*[sS]?tep\s*\d+[^}]*\}\s*$/im.test(rawText)) return true;
+  return false;
+};
+
+const renderInlineRichSegments = (
+  text: string,
+  backtickBlocks: string[],
+  compact: boolean = false
+): React.ReactNode[] => {
+  const pillClass = compact
+    ? 'inline-block bg-[#F2F3F5] text-gray-900 font-mono text-[11px] font-normal px-2 py-0.5 rounded-md leading-relaxed whitespace-pre-wrap break-words max-w-full align-baseline'
+    : 'inline-block bg-[#F2F3F5] text-gray-900 font-mono text-[13.5px] sm:text-[14px] font-normal px-2.5 py-1 rounded-md leading-relaxed whitespace-pre-wrap break-words max-w-full align-baseline';
+
+  // Match __BTBLOCK_N__, inline `code`, standalone `{Step X ...}` placeholders, `**bold**`, or `*italic*`
+  const tokenRegex =
+    /(__BTBLOCK_\d+__|`[^`]+`|\{(?:\s*[dDmM](?:ay|ove)?\s*\d+\s+)?\s*[sS]?tep\s*\d+(?:[.:_]\d+)?(?:\s*[oO][pP]\s*\d+(?:[.:_]\d+)?)?(?:\s*(?:list|normal|hide|sentence|disconnect|main|h|s|l|n|d|m))?\}|\*\*[^*]+\*\*|\*[^*]+\*)/gi;
+
+  const nodes: React.ReactNode[] = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let keyCounter = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index));
+    }
+
+    const tok = match[0];
+    if (tok.startsWith('__BTBLOCK_') && tok.endsWith('__')) {
+      const idx = parseInt(tok.slice(10, -2), 10);
+      const inner = backtickBlocks[idx] ?? '';
+      nodes.push(
+        <code key={`bt-${keyCounter++}`} className={pillClass}>
+          {inner}
+        </code>
+      );
+    } else if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
+      nodes.push(
+        <code key={`code-${keyCounter++}`} className={pillClass}>
+          {tok.slice(1, -1).trim()}
+        </code>
+      );
+    } else if (tok.startsWith('{') && tok.endsWith('}')) {
+      nodes.push(
+        <code key={`ph-${keyCounter++}`} className={pillClass}>
+          {tok}
+        </code>
+      );
+    } else if (tok.startsWith('**') && tok.endsWith('**')) {
+      nodes.push(
+        <strong key={`b-${keyCounter++}`} className="font-bold text-gray-950">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      nodes.push(
+        <em key={`i-${keyCounter++}`} className="italic text-gray-800">
+          {tok.slice(1, -1)}
+        </em>
+      );
+    } else {
+      nodes.push(tok);
+    }
+
+    lastIdx = match.index + tok.length;
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx));
+  }
+
+  return nodes;
+};
+
+const extractBacktickBlocks = (input: string): { masked: string; blocks: string[] } => {
+  const blocks: string[] = [];
+  const masked = input.replace(/`([^`]+)`/g, (_m, inner) => {
+    const idx = blocks.length;
+    blocks.push(String(inner).trim());
+    return `__BTBLOCK_${idx}__`;
+  });
+  return { masked, blocks };
+};
+
+export const ProgressNoteRichContent: React.FC<{
+  noteText: string;
+  compact?: boolean;
+}> = ({ noteText, compact = false }) => {
+  const { masked, blocks } = useMemo(() => extractBacktickBlocks(noteText || ''), [noteText]);
+  const lines = useMemo(() => masked.split(/\r?\n/), [masked]);
+
+  const headingClass = compact
+    ? 'text-xs sm:text-[13px] font-bold text-gray-950 tracking-tight leading-snug mt-3 first:mt-0 mb-1.5'
+    : 'text-[16px] sm:text-[17px] font-bold text-gray-950 tracking-[-0.01em] leading-snug mt-6 first:mt-0 mb-2.5';
+
+  const bodyClass = compact
+    ? 'text-xs text-gray-800 font-normal leading-relaxed mb-1.5 last:mb-0'
+    : 'text-[15px] sm:text-base text-gray-800 font-normal leading-relaxed mb-3 last:mb-0';
+
+  const elements: React.ReactNode[] = [];
+
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const stepHeadingMatch = trimmed.match(STEP_REPORT_HEADING_REGEX);
+    if (stepHeadingMatch) {
+      elements.push(
+        <h3 key={`step-h-${idx}`} className={headingClass}>
+          {stepHeadingMatch[1].trim()}
+        </h3>
+      );
+      return;
+    }
+
+    const mdHeadingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (mdHeadingMatch) {
+      elements.push(
+        <h3 key={`md-h-${idx}`} className={headingClass}>
+          {renderInlineRichSegments(mdHeadingMatch[1].trim(), blocks, compact)}
+        </h3>
+      );
+      return;
+    }
+
+    const standaloneBoldMatch = trimmed.match(/^\*\*([^*]+)\*\*$/);
+    if (standaloneBoldMatch) {
+      elements.push(
+        <h3 key={`b-h-${idx}`} className={headingClass}>
+          {standaloneBoldMatch[1].trim()}
+        </h3>
+      );
+      return;
+    }
+
+    const bulletMatch = trimmed.match(/^[•\-*]\s+(.+)$/);
+    if (bulletMatch) {
+      elements.push(
+        <div key={`bul-${idx}`} className={`flex items-start gap-2 ${bodyClass}`}>
+          <span className="text-[#0E7850] font-bold select-none mt-0.5">•</span>
+          <span className="flex-1 min-w-0">
+            {renderInlineRichSegments(bulletMatch[1].trim(), blocks, compact)}
+          </span>
+        </div>
+      );
+      return;
+    }
+
+    // Check if the trimmed line is purely a backtick pill / placeholder chip
+    if (/^__BTBLOCK_\d+__$/.test(trimmed)) {
+      elements.push(
+        <div key={`pill-${idx}`} className="mb-1.5 last:mb-0">
+          {renderInlineRichSegments(trimmed, blocks, compact)}
+        </div>
+      );
+      return;
+    }
+
+    elements.push(
+      <p key={`p-${idx}`} className={bodyClass}>
+        {renderInlineRichSegments(trimmed, blocks, compact)}
+      </p>
+    );
+  });
+
+  return <div className="w-full text-left">{elements}</div>;
+};
+
 const parseProgressNoteSections = (rawText: string): ParsedProgressNote => {
   const lines = rawText.split(/\r?\n/);
   const headerLines: string[] = [];
@@ -92,6 +270,10 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 
   const parsed = useMemo(() => parseProgressNoteSections(noteText || ''), [noteText]);
   const hasAccordion = parsed.sections.length > 0;
+  const isStructured = useMemo(
+    () => !hasAccordion && isStructuredProgressReport(noteText || ''),
+    [hasAccordion, noteText]
+  );
   const isLastMove = typeof totalDays === 'number' && totalDays > 0 && day >= totalDays;
 
   useEffect(() => {
@@ -166,12 +348,12 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
       </div>
 
       {/* Main Progress Note Content */}
-      <main className="relative z-10 max-w-md w-full mx-auto flex-1 flex flex-col justify-center items-start py-6">
+      <main className={`relative z-10 max-w-md w-full mx-auto flex-1 flex flex-col ${isStructured ? 'justify-start pt-4 pb-8' : 'justify-center py-6'} items-start`}>
         <motion.div
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.1, duration: 0.45 }}
-          className="w-full text-left my-auto py-4"
+          className={`w-full text-left ${isStructured ? 'py-2' : 'my-auto py-4'}`}
         >
           {hasAccordion ? (
             <div className="w-full space-y-5">
@@ -244,29 +426,9 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
                               className="px-4 sm:px-5 pb-4 pt-0.5 pl-10 sm:pl-11"
                             >
                               {section.bodyLines.length > 0 ? (
-                                <div className="space-y-1.5 text-sm text-gray-700 font-medium leading-relaxed">
-                                  {section.bodyLines.map((line, lIdx) => {
-                                    const trimmed = line.trim();
-                                    if (!trimmed) {
-                                      return <div key={lIdx} className="h-1" />;
-                                    }
-                                    const isBullet = /^[•\-*]\s+/.test(trimmed);
-                                    if (isBullet) {
-                                      const cleanText = trimmed.replace(/^[•\-*]\s+/, '');
-                                      return (
-                                        <div key={lIdx} className="flex items-start gap-2">
-                                          <span className="text-[#0E7850] mt-0.5 select-none">•</span>
-                                          <span>{cleanText}</span>
-                                        </div>
-                                      );
-                                    }
-                                    return (
-                                      <p key={lIdx} className="whitespace-pre-line">
-                                        {trimmed}
-                                      </p>
-                                    );
-                                  })}
-                                </div>
+                                <ProgressNoteRichContent
+                                  noteText={section.bodyLines.join('\n')}
+                                />
                               ) : (
                                 <p className="text-xs text-gray-400 italic">No items recorded</p>
                               )}
@@ -279,6 +441,8 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
                 })}
               </div>
             </div>
+          ) : isStructured ? (
+            <ProgressNoteRichContent noteText={noteText} />
           ) : (
             <p className="text-2xl sm:text-3xl md:text-4xl font-black text-gray-900 tracking-tight leading-tight whitespace-pre-line">
               {noteText}

@@ -22,7 +22,7 @@ import DailyActionWorkspace from './DailyActionWorkspace';
 import ActionStepConfirmModal from '../../components/ActionStepConfirmModal';
 import SprintSpotlightTour from '../../components/SprintSpotlightTour';
 import CoachGuideModal from '../../components/CoachGuideModal';
-import FullBleedProgressNoteSlide from '../../components/FullBleedProgressNoteSlide';
+import FullBleedProgressNoteSlide, { ProgressNoteRichContent } from '../../components/FullBleedProgressNoteSlide';
 import SprintCompletionModal from '../../components/SprintCompletionModal';
 import { SwitchModeModal, hasMultipleModes } from '../../components/SwitchModeModal';
 import TagInput from '../../components/TagInput';
@@ -7014,12 +7014,15 @@ const EditSprint: React.FC = () => {
                                 {/* Live Interpolated Preview */}
                                 {currentContent.progressNote && currentContent.progressNote.trim() && (
                                     <div className="bg-emerald-50/40 border border-emerald-100/60 rounded-xl p-3 text-left">
-                                        <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1">
+                                        <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1.5">
                                             Participant Slide Preview:
                                         </span>
-                                        <p className="text-xs text-gray-800 italic font-medium whitespace-pre-line">
-                                            "{previewProgressText || currentContent.progressNote}"
-                                        </p>
+                                        <div className="bg-white rounded-lg p-3 border border-gray-100">
+                                            <ProgressNoteRichContent
+                                                noteText={previewProgressText || currentContent.progressNote}
+                                                compact={true}
+                                            />
+                                        </div>
                                     </div>
                                 )}
                             </div>

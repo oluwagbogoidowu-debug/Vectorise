@@ -134,6 +134,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
           p: ({ node, ...props }) => <span className={bold ? "font-bold" : "font-normal"} {...props} />,
           em: ({ node, ...props }) => <em className={`italic text-gray-900 dark:text-gray-100 ${bold ? "font-bold" : "font-normal"}`} {...props} />,
           strong: ({ node, ...props }) => <strong className={`${bold ? "font-black" : "font-bold"} text-gray-950 dark:text-white`} {...props} />,
+          code: ({ node, ...props }) => <code className="inline-block bg-[#F2F3F5] dark:bg-zinc-800 text-gray-900 dark:text-gray-100 font-mono text-[0.875em] px-2 py-0.5 rounded-md font-normal whitespace-pre-wrap break-words align-baseline" {...props} />,
         }}
       >
         {processedText}
@@ -197,6 +198,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
           h2: ({ node, ...props }) => <h2 className="text-2xl font-black text-gray-950 dark:text-white mb-4 mt-6 tracking-tight" {...props} />,
           h3: ({ node, ...props }) => <h3 className="text-xl font-black text-gray-950 dark:text-white mb-3 mt-5 tracking-tight" {...props} />,
           a: ({ node, ...props }) => <a className="text-primary font-bold hover:underline decoration-2 underline-offset-4" {...props} />,
+          code: ({ node, ...props }) => <code className="inline-block bg-[#F2F3F5] dark:bg-zinc-800 text-gray-900 dark:text-gray-100 font-mono text-[0.875em] px-2 py-0.5 rounded-md font-normal whitespace-pre-wrap break-words align-baseline" {...props} />,
           blockquote: ({ node, ...props }) => (
             <blockquote className="border-l-4 border-primary/20 pl-6 py-3 my-6 italic text-gray-700 dark:text-gray-300 bg-gray-50/50 dark:bg-zinc-800/50 rounded-r-xl" {...props} />
           ),

@@ -8,6 +8,7 @@ import CustomSelect from '../../components/CustomSelect';
 import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
 import { normalizeMultiTextDailyContent, sprintService } from '../../services/sprintService';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
+import { ProgressNoteRichContent } from '../../components/FullBleedProgressNoteSlide';
 
 const extractYouTubeId = (url: string): string | null => {
   if (!url) return null;
@@ -3831,12 +3832,15 @@ export default function DailyActionWorkspace({
                         {/* Live Interpolated Preview */}
                         {dayContent.progressNote && dayContent.progressNote.trim() && (
                           <div className="bg-emerald-50/40 border border-emerald-100/60 rounded-xl p-3 text-left">
-                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1">
+                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1.5">
                               Participant Slide Preview:
                             </span>
-                            <p className="text-xs text-gray-800 italic font-medium whitespace-pre-line">
-                              "{previewProgressText || dayContent.progressNote}"
-                            </p>
+                            <div className="bg-white rounded-lg p-3 border border-gray-100">
+                              <ProgressNoteRichContent
+                                noteText={previewProgressText || dayContent.progressNote}
+                                compact={true}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>

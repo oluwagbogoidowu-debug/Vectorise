@@ -1137,16 +1137,59 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
       y += 5;
     });
   } else {
-    doc.setFont('Helvetica', 'normal');
-    doc.setFontSize(10.5);
-    doc.setTextColor(55, 65, 81);
+    const stepHeadingRegex = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
     const paragraphs = noteText.split(/\r?\n/);
     for (const para of paragraphs) {
-      const cleanPara = sanitizeForPdf(para.trim());
-      if (!cleanPara) {
+      const trimmed = para.trim();
+      if (!trimmed) {
         y += 3.5;
         continue;
       }
+
+      const stepHeadingMatch = trimmed.match(stepHeadingRegex);
+      if (stepHeadingMatch) {
+        y += 2;
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(11.5);
+        doc.setTextColor(17, 24, 39);
+        const cleanHeading = sanitizeForPdf(stepHeadingMatch[1].trim());
+        const wrapped = doc.splitTextToSize(cleanHeading, contentWidth);
+        for (const line of wrapped) {
+          checkPageBreak(6);
+          doc.text(line, margin, y);
+          y += 5.5;
+        }
+        y += 1.5;
+        continue;
+      }
+
+      if (/^`[^`]+`$/.test(trimmed)) {
+        const inner = sanitizeForPdf(trimmed.slice(1, -1).trim());
+        doc.setFont('Courier', 'normal');
+        doc.setFontSize(10);
+        const wrapped = doc.splitTextToSize(inner || ' ', contentWidth - 8);
+        const boxHeight = wrapped.length * 5 + 3.5;
+        checkPageBreak(boxHeight + 3);
+        const maxLineWidth = wrapped.reduce(
+          (maxW: number, l: string) => Math.max(maxW, doc.getTextWidth(l)),
+          0
+        );
+        const pillWidth = Math.min(contentWidth, maxLineWidth + 7);
+        doc.setFillColor(242, 243, 245);
+        doc.roundedRect(margin, y - 3.8, pillWidth, boxHeight, 1.5, 1.5, 'F');
+        doc.setTextColor(17, 24, 39);
+        for (const line of wrapped) {
+          doc.text(line, margin + 3.5, y);
+          y += 5;
+        }
+        y += 3.5;
+        continue;
+      }
+
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(10.5);
+      doc.setTextColor(55, 65, 81);
+      const cleanPara = sanitizeForPdf(trimmed.replace(/`([^`]+)`/g, '$1'));
       const wrapped = doc.splitTextToSize(cleanPara, contentWidth);
       for (const line of wrapped) {
         checkPageBreak(5.5);
@@ -1229,11 +1272,24 @@ export const generateProgressReportDOC = (options: ProgressReportExportOptions) 
       `;
     });
   } else {
+    const stepHeadingRegex = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
+    const formatDocInline = (str: string) =>
+      escapeHtml(str)
+        .replace(/`([^`]+)`/g, '<code style="background-color:#F2F3F5;color:#111827;font-family:Consolas,monospace;font-size:10pt;padding:2pt 6pt;border-radius:4pt;">$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
     const paragraphs = noteText.split(/\r?\n/).map((line) => {
       const trimmed = line.trim();
-      return trimmed
-        ? `<p style="margin:5pt 0;color:#374151;font-size:11pt;line-height:1.55;">${escapeHtml(trimmed)}</p>`
-        : '<p style="margin:5pt 0;"></p>';
+      if (!trimmed) return '<p style="margin:4pt 0;"></p>';
+      const stepMatch = trimmed.match(stepHeadingRegex);
+      if (stepMatch) {
+        return `<h3 style="margin:14pt 0 5pt 0;font-size:12pt;font-weight:700;color:#111827;">${escapeHtml(stepMatch[1].trim())}</h3>`;
+      }
+      if (/^`[^`]+`$/.test(trimmed)) {
+        const inner = trimmed.slice(1, -1).trim();
+        return `<p style="margin:0 0 8pt 0;"><code style="display:inline-block;background-color:#F2F3F5;color:#111827;font-family:Consolas,monospace;font-size:10pt;padding:3pt 8pt;border-radius:4pt;">${escapeHtml(inner)}</code></p>`;
+      }
+      return `<p style="margin:5pt 0;color:#374151;font-size:11pt;line-height:1.55;">${formatDocInline(trimmed)}</p>`;
     });
     bodyHtml = paragraphs.join('');
   }

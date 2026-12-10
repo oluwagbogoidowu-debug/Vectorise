@@ -740,7 +740,7 @@ export function parseSprintCurriculumText(
     }
 
     const progressNoteMatch = clean.match(
-      /^(?:move\s+\d+\s+)?progress\s+note(?:\s*\([^)]*\))?\s*(?::\s*(.*))?$/i
+      /^(?:move\s+\d+\s+)?progress\s+(?:note|report)(?:\s*\([^)]*\))?\s*(?::\s*(.*))?$/i
     );
     if (progressNoteMatch) {
       flushStep();
@@ -779,9 +779,11 @@ export function parseSprintCurriculumText(
     }
 
     // 3. Explicit Step Header ("Action Step 1 ...", "Step 1: ...") OR top-level numbered step ("1. ...", "2. ")
-    const namedStepMatch = clean.match(
-      /^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—]|\s|$)\s*(.*)$/i
-    );
+    const isInsidePostNoteSection =
+      section === 'progressNote' || section === 'bridgeNote' || section === 'completionNote';
+    const namedStepMatch = !isInsidePostNoteSection
+      ? clean.match(/^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—]|\s|$)\s*(.*)$/i)
+      : null;
     const isIndentedNestedLine = /^\s{2,}/.test(rawLine);
     const rawNumberedMatch =
       !namedStepMatch &&
