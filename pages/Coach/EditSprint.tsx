@@ -1,11 +1,11 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Sprint, DailyContent, SprintDifficulty, UserRole, Coach, DynamicSection } from '../../types';
+import { Sprint, DailyContent, SprintDifficulty, UserRole, Coach, DynamicSection, ActionPreviewCardConfig } from '../../types';
 import { sprintService, normalizeMultiTextDailyContent } from '../../services/sprintService';
 import { sanitizeData, safeClone } from '../../services/userService';
 import Button from '../../components/Button';
-import { isRegistryIncomplete, isSprintIncomplete } from '../../utils/sprintUtils';
+import { isRegistryIncomplete, isSprintIncomplete, getSprintPaymentMode } from '../../utils/sprintUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { ALL_CATEGORIES } from '../../services/mockData';
 import { OUTCOME_TAGS } from '../../constants/sprintConstants';
@@ -28,6 +28,9 @@ import { SwitchModeModal, hasMultipleModes } from '../../components/SwitchModeMo
 import TagInput from '../../components/TagInput';
 import { GoingLiveSetupFields, defaultLaunchIsoDate, validateLaunchConfig } from '../../components/LaunchConfigModal';
 import { PollStepInput } from '../../src/components/PollStepInput';
+import ActionPreviewCardsConfigurator from '../../components/ActionPreviewCardsConfigurator';
+import WhatComingNextPreviewSlide, { resolveValidPreviewCards } from '../../components/WhatComingNextPreviewSlide';
+import { PreviewPaymentBottomModal } from '../../components/PreviewPaymentBottomModal';
 
 const extractYouTubeId = (url: string): string | null => {
   if (!url) return null;
@@ -81,6 +84,7 @@ const DiffHighlight: React.FC<{ original: any; updated: any; label: string }> = 
                 if (typeof item === 'object' && item !== null) {
                     if ('verb' in item && 'description' in item) return `${item.verb}: ${item.description}`;
                     if ('title' in item && 'body' in item) return `[${item.title}]\n${item.body}`;
+                    if ('day' in item && 'stepIndex' in item && !('lessonText' in item)) return `Preview Screen -> Move ${item.day}, Step ${Number(item.stepIndex) + 1}`;
                     if ('day' in item) return `Move ${item.day}: ${(item.lessonText || '').substring(0, 30)}...`;
                     try {
                         return JSON.stringify(sanitizeData(item));
@@ -221,7 +225,7 @@ const getPendingChanges = (original: Sprint, updated: Sprint): Partial<Sprint> =
     });
 
     // Array fields
-    const arrayFields: (keyof Sprint)[] = ['forWho', 'notForWho', 'outcomes', 'methodSnapshot', 'dynamicSections', 'dailyContent'];
+    const arrayFields: (keyof Sprint)[] = ['forWho', 'notForWho', 'outcomes', 'methodSnapshot', 'dynamicSections', 'dailyContent', 'actionPreviewCards'];
     
     arrayFields.forEach(f => {
         if (isDifferent(original[f], updated[f])) {
@@ -462,6 +466,8 @@ const EditSprint: React.FC = () => {
   const [pendingSprintViewProgressNote, setPendingSprintViewProgressNote] = useState<string | null>(null);
   const [showCompletionPreview, setShowCompletionPreview] = useState(false);
   const [editSettings, setEditSettings] = useState<Partial<Sprint>>({});
+  const [isActionPreviewModalOpen, setIsActionPreviewModalOpen] = useState(false);
+  const [isActionPreviewPaymentOpen, setIsActionPreviewPaymentOpen] = useState(false);
   const [isAudienceDropdownOpen, setIsAudienceDropdownOpen] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState<Record<string, string>>({});
   const [scrolledDown, setScrolledDown] = useState(false);
@@ -655,6 +661,10 @@ const EditSprint: React.FC = () => {
 
     if (JSON.stringify(sanitizeData(original.dynamicSections)) !== JSON.stringify(sanitizeData(userUpdated.dynamicSections))) {
       finalSprint.dynamicSections = userUpdated.dynamicSections;
+    }
+
+    if (JSON.stringify(sanitizeData(original.actionPreviewCards)) !== JSON.stringify(sanitizeData(userUpdated.actionPreviewCards))) {
+      finalSprint.actionPreviewCards = userUpdated.actionPreviewCards;
     }
 
     const originalDaily = Array.isArray(original.dailyContent) ? original.dailyContent : [];
@@ -2851,7 +2861,8 @@ const EditSprint: React.FC = () => {
       hasLimitedSlots: normalizedLimitedSlots,
       slotLimit: normalizedLimitedSlots ? (editSettings.slotLimit ?? 50) : null,
       versionNumber: editSettings.versionNumber ?? 1,
-      versionTag: editSettings.versionTag || ''
+      versionTag: editSettings.versionTag || '',
+      actionPreviewCards: resolveValidPreviewCards(sprint, editSettings.actionPreviewCards),
     };
 
     // Handle duration change by adjusting dailyContent array
@@ -8731,6 +8742,17 @@ const EditSprint: React.FC = () => {
                                         showStats={true}
                                     />
                                 </div>
+                                <div className="sm:col-span-2 pt-4 mt-2 border-t border-primary/10">
+                                    <ActionPreviewCardsConfigurator
+                                        sprint={sprint}
+                                        cards={Array.isArray(editSettings.actionPreviewCards) ? editSettings.actionPreviewCards : []}
+                                        onChange={(next: ActionPreviewCardConfig[]) =>
+                                            setEditSettings({ ...editSettings, actionPreviewCards: next })
+                                        }
+                                        onPreviewClick={() => setIsActionPreviewModalOpen(true)}
+                                        compactHeader={true}
+                                    />
+                                </div>
                             </div>
                         </div>
 
@@ -8757,6 +8779,7 @@ const EditSprint: React.FC = () => {
                                 <DiffHighlight label="Point Cost" original={originalSprint?.pointCost} updated={editSettings.pointCost} />
                                 <DiffHighlight label="Preview Mode" original={originalSprint?.previewMode} updated={editSettings.previewMode} />
                             </div>
+                            <DiffHighlight label="Action Step Preview Cards" original={originalSprint?.actionPreviewCards} updated={editSettings.actionPreviewCards} />
                             <div className="mt-8 pt-8 border-t border-gray-100">
                                 <h4 className="text-[10px] font-black text-primary uppercase tracking-widest mb-6">Dynamic Sections Diff</h4>
                                 <DiffHighlight label="Dynamic Sections" original={originalSprint?.dynamicSections} updated={editSettings.dynamicSections} />
@@ -9216,6 +9239,22 @@ const EditSprint: React.FC = () => {
                                 showStats={true}
                               />
                             </section>
+
+                            <section className="space-y-4 pt-6 border-t border-gray-100">
+                              <div className="flex items-center gap-3 mb-2">
+                                <div className="w-8 h-8 bg-primary/10 rounded-xl flex items-center justify-center text-primary text-xs font-black">07</div>
+                                <h4 className="text-[10px] font-black text-primary uppercase tracking-widest">What&apos;s Coming Next (Action Preview)</h4>
+                              </div>
+                              <ActionPreviewCardsConfigurator
+                                sprint={sprint}
+                                cards={Array.isArray(editSettings.actionPreviewCards) ? editSettings.actionPreviewCards : []}
+                                onChange={(next: ActionPreviewCardConfig[]) =>
+                                  setEditSettings({ ...editSettings, actionPreviewCards: next })
+                                }
+                                onPreviewClick={() => setIsActionPreviewModalOpen(true)}
+                                compactHeader={true}
+                              />
+                            </section>
                           </>
                         )}
                     </>
@@ -9333,6 +9372,38 @@ const EditSprint: React.FC = () => {
           }
         }}
         onCancel={() => setConfirmMarkStepIndex(null)}
+      />
+
+      <WhatComingNextPreviewSlide
+        isOpen={isActionPreviewModalOpen}
+        sprint={sprint}
+        cards={Array.isArray(editSettings.actionPreviewCards) ? editSettings.actionPreviewCards : []}
+        onClose={() => {
+          setIsActionPreviewModalOpen(false);
+          setIsActionPreviewPaymentOpen(false);
+        }}
+        onContinue={() => {
+          const effectiveSprint = sprint ? { ...sprint, ...editSettings } as Sprint : null;
+          const { isPaidSprint } = getSprintPaymentMode(effectiveSprint);
+          if (isPaidSprint) {
+            setIsActionPreviewPaymentOpen(true);
+          } else {
+            toast.success('Live preview finished (this sprint is Free — no payment bar triggered).');
+            setIsActionPreviewModalOpen(false);
+          }
+        }}
+      />
+
+      <PreviewPaymentBottomModal
+        isOpen={isActionPreviewPaymentOpen}
+        onClose={() => setIsActionPreviewPaymentOpen(false)}
+        sprint={sprint ? { ...sprint, ...editSettings } as Sprint : null}
+        enrollment={null}
+        targetMoveDay={3}
+        onUnlocked={() => {
+          setIsActionPreviewPaymentOpen(false);
+          setIsActionPreviewModalOpen(false);
+        }}
       />
 
       {scrolledDown && !(isAdmin && !isFoundational) && !showAdvancedActionModal && (

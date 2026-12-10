@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Trash2, AlertTriangle, Flame, BookOpen, Sparkles, Info, Settings, Share2, Link2, Check, CalendarClock, Eye, Plus, Layers, Lock } from 'lucide-react';
+import { Trash2, AlertTriangle, Flame, BookOpen, Sparkles, Info, Settings, Share2, Link2, Check, CalendarClock, Eye } from 'lucide-react';
 import { toast } from 'sonner';
 import { ActionPreviewCardConfig, Sprint } from '../../types';
 import { sprintService } from '../../services/sprintService';
@@ -22,9 +22,9 @@ import {
   composeReferralShareMessage,
 } from '../../utils/referralShare';
 import WhatComingNextPreviewSlide, {
-  getMoveActionSteps,
   resolveValidPreviewCards,
 } from '../../components/WhatComingNextPreviewSlide';
+import ActionPreviewCardsConfigurator from '../../components/ActionPreviewCardsConfigurator';
 import { PreviewPaymentBottomModal } from '../../components/PreviewPaymentBottomModal';
 import { getSprintPaymentMode } from '../../utils/sprintUtils';
 
@@ -161,64 +161,6 @@ const AdminSprints: React.FC = () => {
       cancelled = true;
     };
   }, [selectedSettingsSprint?.id]);
-
-  const availableMovesForPreview = useMemo(() => {
-    const src = fullSettingsSprint || selectedSettingsSprint;
-    const dailyList = Array.isArray(src?.dailyContent) ? src.dailyContent : [];
-    return [...dailyList]
-      .filter((dc) => getMoveActionSteps(dc).length > 0)
-      .sort((a, b) => Number(a.day || 0) - Number(b.day || 0));
-  }, [fullSettingsSprint, selectedSettingsSprint]);
-
-  const handleAddActionPreviewCard = () => {
-    if (actionPreviewCards.length >= 3) {
-      toast.info('Maximum of 3 preview cards allowed.');
-      return;
-    }
-    if (availableMovesForPreview.length === 0) {
-      toast.error('This sprint has no moves with action steps yet.');
-      return;
-    }
-    const postMove2 = availableMovesForPreview.filter((dc) => Number(dc.day) >= 3);
-    const pool = postMove2.length > 0 ? postMove2 : availableMovesForPreview;
-
-    // Pick first (day, stepIndex) not already added if possible
-    let picked: ActionPreviewCardConfig = { day: Number(pool[0].day), stepIndex: 0 };
-    outer: for (const dc of pool) {
-      const steps = getMoveActionSteps(dc);
-      for (const s of steps) {
-        const already = actionPreviewCards.some(
-          (c) => Number(c.day) === Number(dc.day) && Number(c.stepIndex) === Number(s.stepIndex)
-        );
-        if (!already) {
-          picked = { day: Number(dc.day), stepIndex: s.stepIndex };
-          break outer;
-        }
-      }
-    }
-
-    setActionPreviewCards((prev) => [...prev, picked].slice(0, 3));
-    setActionPreviewSaved(false);
-  };
-
-  const handleUpdateActionPreviewCardMove = (cardIdx: number, nextDay: number) => {
-    setActionPreviewCards((prev) =>
-      prev.map((c, idx) => (idx === cardIdx ? { day: nextDay, stepIndex: 0 } : c))
-    );
-    setActionPreviewSaved(false);
-  };
-
-  const handleUpdateActionPreviewCardStep = (cardIdx: number, nextStepIndex: number) => {
-    setActionPreviewCards((prev) =>
-      prev.map((c, idx) => (idx === cardIdx ? { ...c, stepIndex: nextStepIndex } : c))
-    );
-    setActionPreviewSaved(false);
-  };
-
-  const handleRemoveActionPreviewCard = (cardIdx: number) => {
-    setActionPreviewCards((prev) => prev.filter((_, idx) => idx !== cardIdx));
-    setActionPreviewSaved(false);
-  };
 
   const handleSaveActionPreviewCards = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -561,6 +503,87 @@ const AdminSprints: React.FC = () => {
 
       {activeTab === 'settings' ? (
         <div className="space-y-8 max-w-3xl">
+        {/* Action Step Preview Cards Setup inside Sprint Settings */}
+        <form
+          onSubmit={handleSaveActionPreviewCards}
+          className="bg-white rounded-[2rem] border border-gray-100 shadow-sm p-6 sm:p-8 space-y-6"
+        >
+          {selectableSprintsForLaunch.length === 0 ? (
+            <p className="text-xs text-gray-400 font-bold py-4">No sprints available yet.</p>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <label
+                  htmlFor="admin-action-preview-sprint-selector"
+                  className="text-[10px] font-black text-gray-500 uppercase tracking-widest block"
+                >
+                  Select Sprint
+                </label>
+                <select
+                  id="admin-action-preview-sprint-selector"
+                  value={selectedSettingsSprint?.id || ''}
+                  onChange={(e) => setSelectedSettingsSprintId(e.target.value)}
+                  className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-black text-gray-900 focus:bg-white focus:border-[#0E7850] focus:ring-2 focus:ring-[#0E7850]/15 outline-none"
+                >
+                  {selectableSprintsForLaunch.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.title}
+                      {Array.isArray(sp.actionPreviewCards) && sp.actionPreviewCards.length > 0
+                        ? ` (${sp.actionPreviewCards.length} preview cards)`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <ActionPreviewCardsConfigurator
+                sprint={fullSettingsSprint || selectedSettingsSprint}
+                cards={actionPreviewCards}
+                onChange={(next) => {
+                  setActionPreviewCards(next);
+                  setActionPreviewSaved(false);
+                }}
+                onPreviewClick={() => setIsActionPreviewModalOpen(true)}
+                isLoading={isLoadingSettingsSprint}
+              />
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = fullSettingsSprint || selectedSettingsSprint;
+                    const valid = resolveValidPreviewCards(target, actionPreviewCards);
+                    if (valid.length === 0) {
+                      toast.info('Select at least 1 action step to preview.');
+                      return;
+                    }
+                    setIsActionPreviewModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
+                  title="Live Preview"
+                >
+                  <Eye className="w-4 h-4 text-[#0E7850]" />
+                  <span>Preview</span>
+                </button>
+                <Button
+                  type="submit"
+                  disabled={isSavingActionPreview || !selectedSettingsSprint}
+                  className="px-6 py-3 rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center gap-2"
+                >
+                  {actionPreviewSaved ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Saved</span>
+                    </>
+                  ) : (
+                    <span>{isSavingActionPreview ? 'Saving...' : 'Save Preview Cards'}</span>
+                  )}
+                </Button>
+              </div>
+            </>
+          )}
+        </form>
+
         <form
           onSubmit={handleSaveSprintSettings}
           className="bg-white rounded-[2rem] border border-gray-100 shadow-sm p-6 sm:p-8 space-y-6"
@@ -735,238 +758,6 @@ const AdminSprints: React.FC = () => {
                     <span>{isSavingInlineLaunch ? 'Saving...' : 'Save Going Live Setup'}</span>
                   )}
                 </Button>
-              </div>
-            </>
-          )}
-        </form>
-
-        {/* Action Step Preview Cards Setup inside Sprint Settings */}
-        <form
-          onSubmit={handleSaveActionPreviewCards}
-          className="bg-white rounded-[2rem] border border-gray-100 shadow-sm p-6 sm:p-8 space-y-6"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 pb-5">
-            <div className="space-y-1.5 flex-1 min-w-[220px]">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[9px] font-black uppercase tracking-widest">
-                <Lock className="w-3 h-3" />
-                <span>Post-Move 2 Teaser (Max 3)</span>
-              </div>
-              <h3 className="text-xl font-black text-gray-900 tracking-tight">
-                Action Step Preview Cards
-              </h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Select up to 3 upcoming action steps shown full-bleed (&quot;What&apos;s Coming Next&quot;) right after the Move 2 bridge note. Inputs stay locked with Next below, and the final screen&apos;s Continue button pops up the payment bar.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const target = fullSettingsSprint || selectedSettingsSprint;
-                const valid = resolveValidPreviewCards(target, actionPreviewCards);
-                if (valid.length === 0) {
-                  toast.info('Select at least 1 action step below to preview.');
-                  return;
-                }
-                setIsActionPreviewModalOpen(true);
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#0E7850] border border-emerald-200 text-xs font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
-              title="Preview live What's Coming Next flow"
-            >
-              <Eye className="w-4 h-4" />
-              <span>Preview</span>
-            </button>
-          </div>
-
-          {selectableSprintsForLaunch.length === 0 ? (
-            <p className="text-xs text-gray-400 font-bold py-4">No sprints available yet.</p>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <label
-                  htmlFor="admin-action-preview-sprint-selector"
-                  className="text-[10px] font-black text-gray-500 uppercase tracking-widest block"
-                >
-                  Select Sprint
-                </label>
-                <select
-                  id="admin-action-preview-sprint-selector"
-                  value={selectedSettingsSprint?.id || ''}
-                  onChange={(e) => setSelectedSettingsSprintId(e.target.value)}
-                  className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-black text-gray-900 focus:bg-white focus:border-[#0E7850] focus:ring-2 focus:ring-[#0E7850]/15 outline-none"
-                >
-                  {selectableSprintsForLaunch.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.title}
-                      {Array.isArray(sp.actionPreviewCards) && sp.actionPreviewCards.length > 0
-                        ? ` (${sp.actionPreviewCards.length} preview cards)`
-                        : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {isLoadingSettingsSprint ? (
-                <div className="py-6 text-center text-xs font-bold text-gray-400">
-                  Loading moves &amp; action steps...
-                </div>
-              ) : availableMovesForPreview.length === 0 ? (
-                <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100 text-xs font-semibold text-gray-500">
-                  This sprint does not have any moves or action steps configured yet.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {actionPreviewCards.length === 0 ? (
-                    <div className="p-5 rounded-2xl border border-dashed border-gray-200 bg-gray-50/60 text-center space-y-2">
-                      <p className="text-xs font-bold text-gray-500">
-                        No action step preview cards configured for this sprint yet.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleAddActionPreviewCard}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Preview Card</span>
-                      </button>
-                    </div>
-                  ) : (
-                    actionPreviewCards.map((card, cIdx) => {
-                      const moveDc =
-                        availableMovesForPreview.find((m) => Number(m.day) === Number(card.day)) ||
-                        availableMovesForPreview[0];
-                      const moveSteps = getMoveActionSteps(moveDc);
-                      const isLastCard = cIdx === actionPreviewCards.length - 1;
-
-                      return (
-                        <div
-                          key={cIdx}
-                          className="p-4 rounded-2xl bg-gray-50/70 border border-gray-200/80 space-y-3"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0E7850]/10 text-[#0E7850] text-[10px] font-black uppercase tracking-widest">
-                                <Layers className="w-3 h-3" />
-                                <span>Screen {cIdx + 1}</span>
-                              </span>
-                              <span className="text-[10px] font-bold text-gray-400">
-                                {isLastCard ? 'Continue button → Payment Bar' : 'Next button → Screen ' + (cIdx + 2)}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveActionPreviewCard(cIdx)}
-                              className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                              title="Remove preview card"
-                              aria-label={`Remove Screen ${cIdx + 1}`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest block">
-                                Select Move
-                              </label>
-                              <select
-                                value={Number(moveDc?.day || card.day)}
-                                onChange={(e) =>
-                                  handleUpdateActionPreviewCardMove(cIdx, Number(e.target.value))
-                                }
-                                className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:border-[#0E7850] focus:ring-2 focus:ring-[#0E7850]/15 outline-none"
-                              >
-                                {availableMovesForPreview.map((dc) => (
-                                  <option key={dc.day} value={dc.day}>
-                                    Move {dc.day} ({getMoveActionSteps(dc).length} steps)
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-black text-gray-500 uppercase tracking-widest block">
-                                Select Action Step
-                              </label>
-                              <select
-                                value={
-                                  card.stepIndex < moveSteps.length ? card.stepIndex : 0
-                                }
-                                onChange={(e) =>
-                                  handleUpdateActionPreviewCardStep(cIdx, Number(e.target.value))
-                                }
-                                className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:border-[#0E7850] focus:ring-2 focus:ring-[#0E7850]/15 outline-none"
-                              >
-                                {moveSteps.map((st) => {
-                                  const cleanPrompt = st.prompt.replace(/\s+/g, ' ').trim();
-                                  const snippet =
-                                    cleanPrompt.length > 52
-                                      ? `${cleanPrompt.slice(0, 52)}...`
-                                      : cleanPrompt || 'Untitled step';
-                                  return (
-                                    <option key={st.stepIndex} value={st.stepIndex}>
-                                      Step {st.stepIndex + 1} ({st.inputType}): {snippet}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                {actionPreviewCards.length > 0 && actionPreviewCards.length < 3 ? (
-                  <button
-                    type="button"
-                    onClick={handleAddActionPreviewCard}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add More ({actionPreviewCards.length}/3)</span>
-                  </button>
-                ) : (
-                  <div className="text-[11px] font-bold text-gray-400">
-                    {actionPreviewCards.length}/3 preview screens configured
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2.5 ml-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = fullSettingsSprint || selectedSettingsSprint;
-                      const valid = resolveValidPreviewCards(target, actionPreviewCards);
-                      if (valid.length === 0) {
-                        toast.info('Select at least 1 action step to preview.');
-                        return;
-                      }
-                      setIsActionPreviewModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
-                    title="Live Preview"
-                  >
-                    <Eye className="w-4 h-4 text-[#0E7850]" />
-                    <span>Preview</span>
-                  </button>
-                  <Button
-                    type="submit"
-                    disabled={isSavingActionPreview || !selectedSettingsSprint}
-                    className="px-6 py-3 rounded-xl text-[11px] font-black uppercase tracking-widest flex items-center gap-2"
-                  >
-                    {actionPreviewSaved ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>Saved</span>
-                      </>
-                    ) : (
-                      <span>{isSavingActionPreview ? 'Saving...' : 'Save Preview Cards'}</span>
-                    )}
-                  </Button>
-                </div>
               </div>
             </>
           )}
