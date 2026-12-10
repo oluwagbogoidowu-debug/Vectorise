@@ -6,6 +6,7 @@ interface FormattedTextProps {
   text: string;
   className?: string;
   inline?: boolean;
+  bold?: boolean;
 }
 
 const processListText = (inputText: string): string => {
@@ -118,7 +119,7 @@ const extractBulletPrefix = (children: any): { bulletChar: string | null; cleane
   return { bulletChar: null, cleaned: children };
 };
 
-const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false }) => {
+const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false, bold = false }) => {
   if (!text) return null;
   const safeText = typeof text === 'string' ? text : String(text || '');
   if (!safeText.trim()) return null;
@@ -130,9 +131,9 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          p: ({ node, ...props }) => <span className="font-normal" {...props} />,
-          em: ({ node, ...props }) => <em className="italic text-gray-900 dark:text-gray-100 font-normal" {...props} />,
-          strong: ({ node, ...props }) => <strong className="font-bold text-gray-950 dark:text-white" {...props} />,
+          p: ({ node, ...props }) => <span className={bold ? "font-bold" : "font-normal"} {...props} />,
+          em: ({ node, ...props }) => <em className={`italic text-gray-900 dark:text-gray-100 ${bold ? "font-bold" : "font-normal"}`} {...props} />,
+          strong: ({ node, ...props }) => <strong className={`${bold ? "font-black" : "font-bold"} text-gray-950 dark:text-white`} {...props} />,
         }}
       >
         {processedText}
@@ -142,15 +143,15 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
 
   const hasExplicitTextSize = /\btext-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|\[\d+px\])\b/.test(className);
   const baseSizeClass = hasExplicitTextSize ? '' : 'text-base';
-  const textWeightClass = 'font-normal text-gray-800 dark:text-gray-200';
+  const textWeightClass = bold ? 'font-bold text-gray-950 dark:text-white' : 'font-normal text-gray-800 dark:text-gray-200';
 
   return (
     <div className={`markdown-content leading-[1.6] max-w-[60ch] ${baseSizeClass} ${textWeightClass} ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          em: ({ node, ...props }) => <em className="italic text-gray-900 dark:text-gray-100 font-normal" {...props} />,
-          strong: ({ node, ...props }) => <strong className="font-bold text-gray-950 dark:text-white" {...props} />,
+          em: ({ node, ...props }) => <em className={`italic text-gray-900 dark:text-gray-100 ${bold ? "font-bold" : "font-normal"}`} {...props} />,
+          strong: ({ node, ...props }) => <strong className={`${bold ? "font-black" : "font-bold"} text-gray-950 dark:text-white`} {...props} />,
           ul: ({ node, ...props }) => <ul className="list-none p-0 space-y-2 my-3" {...props} />,
           ol: ({ node, ...props }) => <ol className="list-none p-0 space-y-2 my-3" {...props} />,
           li: ({ node, ...props }) => {
@@ -182,13 +183,13 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
             }
 
             return (
-              <li className="flex items-start gap-2.5 my-2 leading-relaxed font-normal text-gray-700 dark:text-gray-300" {...props}>
+              <li className={`flex items-start gap-2.5 my-2 leading-relaxed ${bold ? "font-bold text-gray-950 dark:text-white" : "font-normal text-gray-700 dark:text-gray-300"}`} {...props}>
                 {bulletElement}
                 <span className="flex-1">{modifiedChildren}</span>
               </li>
             );
           },
-          p: ({ node, ...props }) => <p className="mb-4 last:mb-0 leading-[1.6] whitespace-pre-line text-inherit font-normal" {...props} />,
+          p: ({ node, ...props }) => <p className={`mb-4 last:mb-0 leading-[1.6] whitespace-pre-line text-inherit ${bold ? "font-bold" : "font-normal"}`} {...props} />,
           hr: ({ node, ...props }) => (
             <hr className="my-8 border-t border-gray-200 dark:border-zinc-800 w-full" {...props} />
           ),

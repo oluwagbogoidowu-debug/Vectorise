@@ -15,6 +15,7 @@ import { formatInterpolatedText } from '../../src/utils/stepPlaceholderUtils';
 import { ParticipantSprint, Sprint, UserRole } from '../../types';
 import { doesPreviewEnrollmentRequirePayment } from '../../utils/sprintUtils';
 import { PreviewPaymentBottomModal } from '../../components/PreviewPaymentBottomModal';
+import WhatComingNextPreviewSlide, { resolveValidPreviewCards } from '../../components/WhatComingNextPreviewSlide';
 
 const DaySuccessPage: React.FC = () => {
   const { user } = useAuth();
@@ -32,6 +33,17 @@ const DaySuccessPage: React.FC = () => {
   const [showPaymentIntervention, setShowPaymentIntervention] = useState<boolean>(
     Boolean(location.state?.openPaymentIntervention)
   );
+  const [showWhatsComingNext, setShowWhatsComingNext] = useState<boolean>(false);
+  const [pendingPreviewTransition, setPendingPreviewTransition] = useState<{
+    requiresPayment: boolean;
+    enrollmentId: string | null;
+    sprintId?: string;
+    nextDay: number;
+    resolvedSprint: Sprint | null;
+    currentEnrollment: ParticipantSprint | null;
+    isCoachPreviewMode?: boolean;
+    returnToPreviewUrl?: string;
+  } | null>(null);
 
   // No day success page at the completion of a sprint: redirect immediately to next sprint / completion
   useEffect(() => {
@@ -377,6 +389,25 @@ const DaySuccessPage: React.FC = () => {
         return;
       }
 
+      const validPreviewCards =
+        completedDay === 2
+          ? resolveValidPreviewCards(effectiveSprint, effectiveSprint?.actionPreviewCards)
+          : [];
+      if (validPreviewCards.length > 0) {
+        setPendingPreviewTransition({
+          requiresPayment: false,
+          enrollmentId: enrollmentId || null,
+          sprintId,
+          nextDay,
+          resolvedSprint: effectiveSprint,
+          currentEnrollment: liveEnrollment || location.state?.enrollment || null,
+          isCoachPreviewMode: true,
+          returnToPreviewUrl,
+        });
+        setShowWhatsComingNext(true);
+        return;
+      }
+
       const targetUrl = returnToPreviewUrl || (sprintId ? `/coach/sprint/preview/${sprintId}` : `/sprint/preview/${sprintId}`);
       navigate(`${targetUrl}?day=${nextDay}`, {
         replace: true,
@@ -402,8 +433,8 @@ const DaySuccessPage: React.FC = () => {
       return;
     }
 
-    // After Move 2 Bridge Note display: if user started this paid sprint through Sprint Preview before login
-    // and hasn't unlocked payment yet, show the bottom nav bar payment intervention (coin or cash).
+    // After Move 2 Bridge Note display: show What's Coming Next preview cards if configured by admin,
+    // then trigger the bottom nav bar payment intervention (or continue to Move 3 if unlocked/free).
     if (completedDay >= 2 && user) {
       let currentEnrollment: ParticipantSprint | null = liveEnrollment || location.state?.enrollment || null;
       let resolvedSprint: Sprint | null = effectiveSprint;
@@ -442,7 +473,27 @@ const DaySuccessPage: React.FC = () => {
         }
       }
 
-      if (doesPreviewEnrollmentRequirePayment(currentEnrollment, resolvedSprint)) {
+      const requiresPayment = doesPreviewEnrollmentRequirePayment(currentEnrollment, resolvedSprint);
+      const validPreviewCards =
+        completedDay === 2
+          ? resolveValidPreviewCards(resolvedSprint, resolvedSprint?.actionPreviewCards)
+          : [];
+
+      if (validPreviewCards.length > 0) {
+        setPendingPreviewTransition({
+          requiresPayment,
+          enrollmentId: enrollmentId || null,
+          sprintId: resolvedSprint?.id || sprintId,
+          nextDay,
+          resolvedSprint,
+          currentEnrollment,
+          isCoachPreviewMode: false,
+        });
+        setShowWhatsComingNext(true);
+        return;
+      }
+
+      if (requiresPayment) {
         setShowPaymentIntervention(true);
         return;
       }
@@ -463,7 +514,34 @@ const DaySuccessPage: React.FC = () => {
       sprintService.getUserEnrollments(user.id).then(async (enrollments) => {
         const found = sprintId ? enrollments.find(e => e.sprint_id === sprintId) : enrollments[0];
         if (found) {
-          if (completedDay >= 2 && doesPreviewEnrollmentRequirePayment(found, effectiveSprint)) {
+          let resolvedSprintForFound: Sprint | null = effectiveSprint;
+          if (!resolvedSprintForFound && found.sprint_id) {
+            try {
+              resolvedSprintForFound = await sprintService.getSprintById(found.sprint_id);
+              if (resolvedSprintForFound) setLiveSprint(resolvedSprintForFound);
+            } catch (e) {}
+          }
+          const requiresPayment = doesPreviewEnrollmentRequirePayment(found, resolvedSprintForFound);
+          const validPreviewCards =
+            completedDay === 2
+              ? resolveValidPreviewCards(resolvedSprintForFound, resolvedSprintForFound?.actionPreviewCards)
+              : [];
+          if (validPreviewCards.length > 0) {
+            setResolvedEnrollmentId(found.id);
+            setLiveEnrollment(found);
+            setPendingPreviewTransition({
+              requiresPayment,
+              enrollmentId: found.id,
+              sprintId: resolvedSprintForFound?.id || found.sprint_id || sprintId,
+              nextDay,
+              resolvedSprint: resolvedSprintForFound,
+              currentEnrollment: found,
+              isCoachPreviewMode: false,
+            });
+            setShowWhatsComingNext(true);
+            return;
+          }
+          if (completedDay >= 2 && requiresPayment) {
             setResolvedEnrollmentId(found.id);
             setLiveEnrollment(found);
             setShowPaymentIntervention(true);
@@ -789,13 +867,56 @@ const DaySuccessPage: React.FC = () => {
         </motion.button>
       </footer>
 
-      {/* Bottom Payment Intervention Modal after Move 2 Bridge Note for Preview-Started Paid Sprints */}
+      {/* Full-Bleed What's Coming Next Action Step Preview Cards after Move 2 Bridge Note */}
+      <WhatComingNextPreviewSlide
+        isOpen={showWhatsComingNext}
+        sprint={pendingPreviewTransition?.resolvedSprint || liveSprint || location.state?.sprint || null}
+        cards={(pendingPreviewTransition?.resolvedSprint || liveSprint || location.state?.sprint)?.actionPreviewCards || []}
+        enrollment={pendingPreviewTransition?.currentEnrollment || liveEnrollment || location.state?.enrollment || null}
+        user={user}
+        onContinue={() => {
+          const ctx = pendingPreviewTransition;
+          if (ctx?.requiresPayment) {
+            setShowPaymentIntervention(true);
+            return;
+          }
+          setShowWhatsComingNext(false);
+          if (ctx?.isCoachPreviewMode) {
+            const sId = ctx.sprintId || liveSprint?.id || location.state?.sprintId;
+            const targetUrl = ctx.returnToPreviewUrl || (sId ? `/coach/sprint/preview/${sId}` : `/sprint/preview/${sId}`);
+            navigate(`${targetUrl}?day=${ctx.nextDay}`, {
+              replace: true,
+              state: {
+                sprint: ctx.resolvedSprint,
+                enrollment: ctx.currentEnrollment || location.state?.enrollment,
+                targetDay: ctx.nextDay,
+                isPreview: true,
+                returnToPreviewUrl: ctx.returnToPreviewUrl || targetUrl
+              }
+            });
+            return;
+          }
+          const targetId = ctx?.enrollmentId || location.state?.enrollmentId || resolvedEnrollmentId;
+          const nextD = ctx?.nextDay || Math.min(sprintDuration, completedDay + 1);
+          if (targetId) {
+            navigate(`/participant/sprint/${targetId}?day=${nextD}`, {
+              replace: true,
+              state: { targetDay: nextD }
+            });
+          } else {
+            navigate('/dashboard', { replace: true });
+          }
+        }}
+      />
+
+      {/* Bottom Payment Intervention Modal after Move 2 Bridge Note & Preview Cards for Paid Sprints */}
       <PreviewPaymentBottomModal
         isOpen={showPaymentIntervention}
         onClose={() => setShowPaymentIntervention(false)}
-        sprint={liveSprint || location.state?.sprint || null}
-        enrollment={liveEnrollment || location.state?.enrollment || null}
+        sprint={pendingPreviewTransition?.resolvedSprint || liveSprint || location.state?.sprint || null}
+        enrollment={pendingPreviewTransition?.currentEnrollment || liveEnrollment || location.state?.enrollment || null}
         preselectedTier={
+          pendingPreviewTransition?.currentEnrollment?.selectedTier ||
           liveEnrollment?.selectedTier ||
           location.state?.enrollment?.selectedTier ||
           location.state?.selectedTier ||
@@ -804,11 +925,12 @@ const DaySuccessPage: React.FC = () => {
         targetMoveDay={Math.min(sprintDuration, completedDay + 1)}
         onUnlocked={(patch) => {
           setShowPaymentIntervention(false);
+          setShowWhatsComingNext(false);
           if (patch) {
             setLiveEnrollment((prev) => (prev ? { ...prev, ...patch } : prev));
           }
-          const targetId = location.state?.enrollmentId || resolvedEnrollmentId || (user && (liveSprint?.id || location.state?.sprintId) ? `enrollment_${user.id}_${liveSprint?.id || location.state?.sprintId}` : null);
-          const nextDay = Math.min(sprintDuration, completedDay + 1);
+          const targetId = pendingPreviewTransition?.enrollmentId || location.state?.enrollmentId || resolvedEnrollmentId || (user && (liveSprint?.id || location.state?.sprintId) ? `enrollment_${user.id}_${liveSprint?.id || location.state?.sprintId}` : null);
+          const nextDay = pendingPreviewTransition?.nextDay || Math.min(sprintDuration, completedDay + 1);
           if (targetId) {
             navigate(`/participant/sprint/${targetId}?day=${nextDay}`, {
               replace: true,

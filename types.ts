@@ -471,6 +471,12 @@ export interface Sprint {
   slotLimit?: number | null;
   reservedCount?: number;
   interestCount?: number;
+  actionPreviewCards?: ActionPreviewCardConfig[];
+}
+
+export interface ActionPreviewCardConfig {
+  day: number;
+  stepIndex: number;
 }
 
 export interface TaskVideoConfig {
