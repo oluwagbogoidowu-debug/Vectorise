@@ -2259,13 +2259,7 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(107, 114, 128);
-  const progressionChain =
-    orderedLayers.length > 1
-      ? `Moves ${orderedLayers.map((l) => l.day).join(' -> ')}${totalDays ? ` (of ${totalDays})` : ''}`
-      : totalDays
-        ? `Move ${day} of ${totalDays}`
-        : `Move ${day}`;
-  doc.text(`${progressionChain}  |  ${dateLabel}`, margin, y);
+  doc.text(dateLabel, margin, y);
   y += 6.5;
 
   doc.setDrawColor(229, 231, 235);
@@ -2391,15 +2385,6 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
     doc.setTextColor(14, 120, 80);
     const moveBadgeText = totalDays ? `MOVE ${layer.day} OF ${totalDays}` : `MOVE ${layer.day}`;
     doc.text(moveBadgeText, margin + 4.5, y + 1);
-
-    doc.setFont('Helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(75, 85, 99);
-    const stepTag =
-      orderedLayers.length > 1
-        ? `Stage ${idx + 1} of ${orderedLayers.length}`
-        : `Move ${layer.day} Progress`;
-    doc.text(stepTag, pageWidth - margin - 3.5, y + 0.9, { align: 'right' });
     y += 10.5;
 
     renderMoveLayerBodyPDF(layer);
@@ -2443,13 +2428,6 @@ export const generateProgressReportDOC = async (
             sections,
           },
         ];
-
-  const moveProgressionLabel =
-    orderedLayers.length > 1
-      ? `Moves ${orderedLayers.map((l) => l.day).join(' → ')}${totalDays ? ` (of ${totalDays})` : ''}`
-      : totalDays
-        ? `Move ${day} of ${totalDays}`
-        : `Move ${day}`;
 
   const children: (Paragraph | Table)[] = [
     new Paragraph({
@@ -2505,7 +2483,7 @@ export const generateProgressReportDOC = async (
       },
       children: [
         new TextRun({
-          text: `${moveProgressionLabel}  •  ${dateLabel}`,
+          text: dateLabel,
           font: 'Arial',
           size: 19,
           color: '6B7280',
@@ -2528,10 +2506,6 @@ export const generateProgressReportDOC = async (
     }
 
     const moveBadgeText = totalDays ? `MOVE ${layer.day} OF ${totalDays}` : `MOVE ${layer.day}`;
-    const stageTag =
-      orderedLayers.length > 1
-        ? `Stage ${idx + 1} of ${orderedLayers.length}`
-        : `Move ${layer.day} Progress`;
 
     // Move Notation Banner (kept together with first content block)
     children.push(
@@ -2562,12 +2536,6 @@ export const generateProgressReportDOC = async (
                         size: 22,
                         bold: true,
                         color: '0E7850',
-                      }),
-                      new TextRun({
-                        text: `   •   ${stageTag}`,
-                        font: 'Arial',
-                        size: 18,
-                        color: '4B5563',
                       }),
                     ],
                   }),

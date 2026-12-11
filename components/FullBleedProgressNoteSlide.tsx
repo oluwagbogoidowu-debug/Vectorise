@@ -230,7 +230,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const PAGE_SIZE = 4;
+  const MAX_PAGINATION_SLOTS = 3;
 
   const moveEntries = useMemo(() => {
     if (Array.isArray(moveNotes) && moveNotes.length > 0) {
@@ -307,7 +307,14 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
     if (isOpen) {
       setActiveMoveDay(defaultMoveDay);
       const activeIdx = moveEntries.findIndex((m) => m.day === defaultMoveDay);
-      setMovePageOffset(activeIdx >= 0 ? Math.max(0, activeIdx - (PAGE_SIZE - 1)) : 0);
+      const totalMoves = moveEntries.length;
+      const initialOffset =
+        totalMoves <= MAX_PAGINATION_SLOTS || activeIdx <= 1
+          ? 0
+          : activeIdx >= totalMoves - 2
+            ? totalMoves - 2
+            : activeIdx;
+      setMovePageOffset(initialOffset);
       setOpenIndices(new Set([0]));
       setIsDownloadModalOpen(false);
       setIsCoinGateModalOpen(false);
@@ -435,11 +442,16 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 
         <div className="flex items-center gap-2 shrink-0">
           {moveEntries.length > 1 && (() => {
-            const maxOffset = Math.max(0, moveEntries.length - PAGE_SIZE);
-            const safeOffset = Math.min(movePageOffset, maxOffset);
-            const canGoLeft = safeOffset > 0;
-            const canGoRight = safeOffset + PAGE_SIZE < moveEntries.length;
-            const visibleEntries = moveEntries.slice(safeOffset, safeOffset + PAGE_SIZE);
+            const totalMoves = moveEntries.length;
+            const needsPagination = totalMoves > MAX_PAGINATION_SLOTS;
+            const maxOffset = needsPagination ? totalMoves - 2 : 0;
+            const safeOffset = needsPagination ? Math.max(0, Math.min(movePageOffset, maxOffset)) : 0;
+            const canGoLeft = needsPagination && safeOffset > 0;
+            const canGoRight = needsPagination && safeOffset < maxOffset;
+            const visibleCount = needsPagination
+              ? MAX_PAGINATION_SLOTS - (canGoLeft ? 1 : 0) - (canGoRight ? 1 : 0)
+              : totalMoves;
+            const visibleEntries = moveEntries.slice(safeOffset, safeOffset + visibleCount);
 
             return (
               <div
@@ -452,7 +464,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
                     type="button"
                     onClick={() => {
                       triggerHaptic(hapticPatterns.light);
-                      setMovePageOffset(Math.max(0, safeOffset - 1));
+                      setMovePageOffset(safeOffset === 2 ? 0 : Math.max(0, safeOffset - 1));
                     }}
                     className="w-6 h-6 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition-all cursor-pointer select-none active:scale-95"
                     title="Previous Moves"
@@ -492,7 +504,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
                     type="button"
                     onClick={() => {
                       triggerHaptic(hapticPatterns.light);
-                      setMovePageOffset(Math.min(maxOffset, safeOffset + 1));
+                      setMovePageOffset(safeOffset === 0 ? Math.min(maxOffset, 2) : Math.min(maxOffset, safeOffset + 1));
                     }}
                     className="w-6 h-6 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition-all cursor-pointer select-none active:scale-95"
                     title="Later Moves"
