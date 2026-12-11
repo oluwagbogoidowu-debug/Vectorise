@@ -68,7 +68,7 @@ import LocalLogo from '../../components/LocalLogo';
 import { generateMovePDF, generateMoveDOC, generateSprintCurriculumPDF, generateSprintCurriculumDOC } from '../../utils/pdfGenerator';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 import { resolveSprintPricingTiers } from '../../utils/pricingTiers';
-import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, compileCumulativeProgressReportNote, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
+import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
 
 const SUPPORTED_CURRENCIES = ["NGN", "USD", "GHS", "KES"];
 const customPrompt = (window as any).prompt;
@@ -463,8 +463,8 @@ const EditSprint: React.FC = () => {
   const [sprintViewMode, setSprintViewMode] = useState<'guided' | 'scroll'>('guided');
   const [sprintViewKebabOpen, setSprintViewKebabOpen] = useState(false);
   const [sprintViewMoveMenuOpen, setSprintViewMoveMenuOpen] = useState(false);
-  const [pendingSprintViewProgressNote, setPendingSprintViewProgressNote] = useState<string | null>(null);
-  const [fullBleedProgressNotePreview, setFullBleedProgressNotePreview] = useState<{ day: number; noteText: string } | null>(null);
+  const [pendingSprintViewProgressNote, setPendingSprintViewProgressNote] = useState<{ noteText: string; moveNotes?: ProgressReportMoveEntry[] } | null>(null);
+  const [fullBleedProgressNotePreview, setFullBleedProgressNotePreview] = useState<{ day: number; noteText: string; moveNotes?: ProgressReportMoveEntry[] } | null>(null);
   const [showCompletionPreview, setShowCompletionPreview] = useState(false);
   const [editSettings, setEditSettings] = useState<Partial<Sprint>>({});
   const [isActionPreviewModalOpen, setIsActionPreviewModalOpen] = useState(false);
@@ -3969,14 +3969,15 @@ const EditSprint: React.FC = () => {
                 const triggerCompleteMove = () => {
                   const totalMoves = sprint?.duration || (Array.isArray(sprint?.dailyContent) ? sprint.dailyContent.length : 0) || 1;
                   const isLastMoveSelected = selectedDay >= totalMoves;
-                  const formattedProgress = compileCumulativeProgressReportNote({
+                  const moveEntries = compileProgressReportMoveEntries({
                     upToDay: selectedDay,
                     allDaysContent: sprint?.dailyContent,
                     currentDayContent: currentContent,
                     currentInputs: previewInputs as any,
                   });
+                  const formattedProgress = moveEntries.map((e) => e.noteText).join('\n\n');
                   if (formattedProgress.trim()) {
-                    setPendingSprintViewProgressNote(formattedProgress);
+                    setPendingSprintViewProgressNote({ noteText: formattedProgress, moveNotes: moveEntries });
                   } else if (isLastMoveSelected) {
                     setShowCompletionPreview(true);
                   } else {
@@ -6946,14 +6947,16 @@ const EditSprint: React.FC = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    const cumulativeNote = compileCumulativeProgressReportNote({
+                                                    const moveEntries = compileProgressReportMoveEntries({
                                                         upToDay: selectedDay,
                                                         allDaysContent: sprint?.dailyContent,
                                                         currentDayContent: currentContent,
-                                                    }) || previewProgressText || currentContent.progressNote || '';
+                                                    });
+                                                    const cumulativeNote = moveEntries.map((e) => e.noteText).join('\n\n') || previewProgressText || currentContent.progressNote || '';
                                                     setFullBleedProgressNotePreview({
                                                         day: selectedDay,
                                                         noteText: cumulativeNote,
+                                                        moveNotes: moveEntries.length > 0 ? moveEntries : undefined,
                                                     });
                                                 }}
                                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold transition-all active:scale-95 cursor-pointer shadow-2xs"
@@ -7664,14 +7667,15 @@ const EditSprint: React.FC = () => {
                     onClick={() => {
                       const totalMoves = sprint?.duration || (Array.isArray(sprint?.dailyContent) ? sprint.dailyContent.length : 0) || 1;
                       const isLastMoveSelected = selectedDay >= totalMoves;
-                      const formattedProgress = compileCumulativeProgressReportNote({
+                      const moveEntries = compileProgressReportMoveEntries({
                         upToDay: selectedDay,
                         allDaysContent: sprint?.dailyContent,
                         currentDayContent: currentContent,
                         currentInputs: previewInputs as any,
                       });
+                      const formattedProgress = moveEntries.map((e) => e.noteText).join('\n\n');
                       if (formattedProgress.trim()) {
-                        setPendingSprintViewProgressNote(formattedProgress);
+                        setPendingSprintViewProgressNote({ noteText: formattedProgress, moveNotes: moveEntries });
                       } else if (isLastMoveSelected) {
                         setShowCompletionPreview(true);
                       } else {
@@ -9247,7 +9251,8 @@ const EditSprint: React.FC = () => {
         totalDays={sprint?.duration}
         sprintId={sprint?.id}
         sprintTitle={sprint?.title}
-        noteText={pendingSprintViewProgressNote || ''}
+        noteText={pendingSprintViewProgressNote?.noteText || ''}
+        moveNotes={pendingSprintViewProgressNote?.moveNotes}
         isCoachPreview={true}
         sprint={sprint}
         onContinue={() => {
@@ -9269,6 +9274,7 @@ const EditSprint: React.FC = () => {
         sprintId={sprint?.id}
         sprintTitle={sprint?.title}
         noteText={fullBleedProgressNotePreview?.noteText || ''}
+        moveNotes={fullBleedProgressNotePreview?.moveNotes}
         isCoachPreview={true}
         sprint={sprint}
         onContinue={() => setFullBleedProgressNotePreview(null)}

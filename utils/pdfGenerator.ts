@@ -2062,14 +2062,75 @@ export interface ProgressReportSection {
   bodyLines: string[];
 }
 
+export interface ParsedProgressReportNote {
+  headerLines: string[];
+  sections: ProgressReportSection[];
+}
+
+export interface ProgressReportMoveLayer {
+  day: number;
+  noteText: string;
+  headerLines?: string[];
+  sections?: ProgressReportSection[];
+}
+
 export interface ProgressReportExportOptions {
   sprintTitle: string;
+  sprintSubtitle?: string;
   day: number;
   totalDays?: number;
   noteText: string;
   headerLines?: string[];
   sections?: ProgressReportSection[];
+  moveLayers?: ProgressReportMoveLayer[];
 }
+
+export const parseProgressNoteSections = (rawText: string): ParsedProgressReportNote => {
+  const lines = (rawText || '').split(/\r?\n/);
+  const headerLines: string[] = [];
+  const sections: ProgressReportSection[] = [];
+  let currentSection: ProgressReportSection | null = null;
+
+  const headingRegex = /^\s*(0?\d{1,2})[.\):]\s+(.+?)\s*$/;
+
+  for (const line of lines) {
+    const match = line.match(headingRegex);
+    if (match) {
+      if (currentSection) {
+        sections.push(currentSection);
+      }
+      currentSection = {
+        number: match[1],
+        title: match[2].trim(),
+        bodyLines: [],
+      };
+    } else if (currentSection) {
+      currentSection.bodyLines.push(line);
+    } else {
+      headerLines.push(line);
+    }
+  }
+
+  if (currentSection) {
+    sections.push(currentSection);
+  }
+
+  const trimBlankEdges = (arr: string[]) => {
+    let start = 0;
+    let end = arr.length - 1;
+    while (start <= end && !arr[start].trim()) start++;
+    while (end >= start && !arr[end].trim()) end--;
+    return arr.slice(start, end + 1);
+  };
+
+  return {
+    headerLines: trimBlankEdges(headerLines),
+    sections: sections.map((sec) => ({
+      ...sec,
+      bodyLines: trimBlankEdges(sec.bodyLines),
+    })),
+  };
+};
 
 const buildReportFilenameBase = (sprintTitle: string): string => {
   const cleaned = (sprintTitle || 'sprint')
@@ -2080,14 +2141,54 @@ const buildReportFilenameBase = (sprintTitle: string): string => {
   return `${cleaned || 'sprint'}_progress_report`;
 };
 
+const formatLayerHeaderText = (headerLines: string[]): string => {
+  const cleaned = (headerLines || []).map((l) => l.trim()).filter(Boolean);
+  if (cleaned.length === 0) return '';
+  return cleaned
+    .map((line, idx) => {
+      if (
+        idx === 0 &&
+        !/^(#{1,4}\s|\*\*|`|\{|>\s|Step\s+\d+\s*:|[•\-*+↠→]\s|->\s|=>\s)/i.test(line)
+      ) {
+        return `## ${line}`;
+      }
+      return line;
+    })
+    .join('\n');
+};
+
 export const generateProgressReportPDF = (options: ProgressReportExportOptions) => {
-  const { sprintTitle, day, totalDays, noteText, headerLines = [], sections = [] } = options;
+  const {
+    sprintTitle,
+    sprintSubtitle,
+    day,
+    totalDays,
+    noteText,
+    headerLines = [],
+    sections = [],
+    moveLayers = [],
+  } = options;
   const displayTitle = sanitizeForPdf(sprintTitle || 'Sprint') || 'Sprint';
+  const displaySubtitle = sanitizeForPdf(sprintSubtitle || '').trim();
   const dateLabel = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
+
+  const orderedLayers: ProgressReportMoveLayer[] =
+    Array.isArray(moveLayers) && moveLayers.length > 0
+      ? [...moveLayers]
+          .filter((l) => l && typeof l.noteText === 'string' && l.noteText.trim().length > 0)
+          .sort((a, b) => a.day - b.day)
+      : [
+          {
+            day,
+            noteText,
+            headerLines,
+            sections,
+          },
+        ];
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -2124,7 +2225,7 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
 
   drawPageChrome(pageNum);
 
-  // Header Block
+  // Header Block (Sprint Title, Subtitle, Move Progression Notation)
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(14, 120, 80);
@@ -2140,24 +2241,119 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
     doc.text(line, margin, y);
     y += 7.5;
   }
-  y += 1;
+
+  if (displaySubtitle) {
+    y += 0.5;
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(11);
+    doc.setTextColor(75, 85, 99);
+    const subLines = doc.splitTextToSize(displaySubtitle, contentWidth);
+    for (const line of subLines) {
+      checkPageBreak(5.5);
+      doc.text(line, margin, y);
+      y += 5.2;
+    }
+  }
+  y += 1.5;
 
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(107, 114, 128);
-  const moveText = totalDays ? `Move ${day} of ${totalDays}` : `Move ${day}`;
-  doc.text(`${moveText}  |  ${dateLabel}`, margin, y);
-  y += 7;
+  const progressionChain =
+    orderedLayers.length > 1
+      ? `Moves ${orderedLayers.map((l) => l.day).join(' -> ')}${totalDays ? ` (of ${totalDays})` : ''}`
+      : totalDays
+        ? `Move ${day} of ${totalDays}`
+        : `Move ${day}`;
+  doc.text(`${progressionChain}  |  ${dateLabel}`, margin, y);
+  y += 6.5;
 
   doc.setDrawColor(229, 231, 235);
   doc.setLineWidth(0.4);
   doc.line(margin, y, pageWidth - margin, y);
-  y += 9;
+  y += 8.5;
 
-  if (sections.length > 0) {
-    const cleanHeaderText = headerLines.map((l) => l.trim()).filter(Boolean).join('\n');
-    if (cleanHeaderText) {
-      renderProgressRichBlocksToPDF(doc, cleanHeaderText, {
+  const renderMoveLayerBodyPDF = (layer: ProgressReportMoveLayer) => {
+    const parsedLayer =
+      Array.isArray(layer.sections) && layer.sections.length > 0
+        ? {
+            headerLines: Array.isArray(layer.headerLines) ? layer.headerLines : [],
+            sections: layer.sections,
+          }
+        : parseProgressNoteSections(layer.noteText || '');
+
+    if (parsedLayer.sections.length > 0) {
+      const cleanHeaderText = formatLayerHeaderText(parsedLayer.headerLines);
+      if (cleanHeaderText) {
+        renderProgressRichBlocksToPDF(doc, cleanHeaderText, {
+          margin,
+          pageWidth,
+          leftIndent: 0,
+          getY: () => y,
+          setY: (nextY) => {
+            y = nextY;
+          },
+          checkPageBreak,
+          baseFontSize: 11.5,
+        });
+        y += 3;
+      }
+
+      parsedLayer.sections.forEach((section) => {
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(10.5);
+        const numLabel = `${sanitizeForPdf(section.number)}.`;
+        const numWidth = doc.getTextWidth(numLabel) + 3;
+        const secTitle = sanitizeForPdf(section.title);
+        const wrappedTitleLines = doc.splitTextToSize(
+          secTitle,
+          Math.max(30, contentWidth - 6 - numWidth)
+        );
+        const barHeight = Math.max(8.5, wrappedTitleLines.length * 4.8 + 3.6);
+
+        checkPageBreak(barHeight + 10);
+
+        doc.setFillColor(246, 250, 248);
+        doc.setDrawColor(224, 236, 230);
+        doc.roundedRect(margin, y - 4.5, contentWidth, barHeight, 1.5, 1.5, 'FD');
+
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(14, 120, 80);
+        doc.text(numLabel, margin + 3, y + 0.8);
+
+        doc.setTextColor(17, 24, 39);
+        wrappedTitleLines.forEach((tLine: string, tIdx: number) => {
+          doc.text(tLine, margin + 3 + numWidth, y + 0.8 + tIdx * 4.8);
+        });
+        y += barHeight + 1.5;
+
+        const bodyText = section.bodyLines.join('\n');
+        if (bodyText.trim()) {
+          renderProgressRichBlocksToPDF(doc, bodyText, {
+            margin,
+            pageWidth,
+            leftIndent: 2,
+            getY: () => y,
+            setY: (nextY) => {
+              y = nextY;
+            },
+            checkPageBreak,
+            baseFontSize: 10,
+          });
+        } else {
+          checkPageBreak(6);
+          doc.setFont('Helvetica', 'oblique');
+          doc.setFontSize(9.5);
+          doc.setTextColor(156, 163, 175);
+          doc.text('No items recorded', margin + 3, y);
+          y += 5.5;
+        }
+
+        y += 4.5;
+      });
+    } else {
+      renderProgressRichBlocksToPDF(doc, layer.noteText || '', {
         margin,
         pageWidth,
         leftIndent: 0,
@@ -2166,75 +2362,49 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
           y = nextY;
         },
         checkPageBreak,
-        baseFontSize: 12,
+        baseFontSize: 10.5,
       });
+    }
+  };
+
+  orderedLayers.forEach((layer, idx) => {
+    if (idx > 0) {
+      checkPageBreak(22);
       y += 3;
+      doc.setDrawColor(229, 231, 235);
+      doc.setLineWidth(0.35);
+      doc.line(margin, y, pageWidth - margin, y);
+      y += 8;
     }
 
-    sections.forEach((section) => {
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(10.5);
-      const numLabel = `${sanitizeForPdf(section.number)}.`;
-      const numWidth = doc.getTextWidth(numLabel) + 3;
-      const secTitle = sanitizeForPdf(section.title);
-      const wrappedTitleLines = doc.splitTextToSize(secTitle, Math.max(30, contentWidth - 6 - numWidth));
-      const barHeight = Math.max(8.5, wrappedTitleLines.length * 4.8 + 3.6);
+    // Move Notation & Layer Banner
+    checkPageBreak(18);
+    doc.setFillColor(237, 247, 242); // #EDF7F2
+    doc.setDrawColor(209, 231, 221); // #D1E7DD
+    doc.roundedRect(margin, y - 5, contentWidth, 9.5, 1.5, 1.5, 'FD');
 
-      checkPageBreak(barHeight + 10);
+    doc.setFillColor(14, 120, 80); // Left emerald accent bar
+    doc.rect(margin, y - 5, 1.8, 9.5, 'F');
 
-      // Section header bar (expands cleanly for multi-line titles)
-      doc.setFillColor(246, 250, 248);
-      doc.setDrawColor(224, 236, 230);
-      doc.roundedRect(margin, y - 4.5, contentWidth, barHeight, 1.5, 1.5, 'FD');
+    doc.setFont('Helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(14, 120, 80);
+    const moveBadgeText = totalDays ? `MOVE ${layer.day} OF ${totalDays}` : `MOVE ${layer.day}`;
+    doc.text(moveBadgeText, margin + 4.5, y + 1);
 
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(10.5);
-      doc.setTextColor(14, 120, 80);
-      doc.text(numLabel, margin + 3, y + 0.8);
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(75, 85, 99);
+    const stepTag =
+      orderedLayers.length > 1
+        ? `Stage ${idx + 1} of ${orderedLayers.length}`
+        : `Move ${layer.day} Progress`;
+    doc.text(stepTag, pageWidth - margin - 3.5, y + 0.9, { align: 'right' });
+    y += 10.5;
 
-      doc.setTextColor(17, 24, 39);
-      wrappedTitleLines.forEach((tLine: string, tIdx: number) => {
-        doc.text(tLine, margin + 3 + numWidth, y + 0.8 + tIdx * 4.8);
-      });
-      y += barHeight + 1.5;
-
-      const bodyText = section.bodyLines.join('\n');
-      if (bodyText.trim()) {
-        renderProgressRichBlocksToPDF(doc, bodyText, {
-          margin,
-          pageWidth,
-          leftIndent: 2,
-          getY: () => y,
-          setY: (nextY) => {
-            y = nextY;
-          },
-          checkPageBreak,
-          baseFontSize: 10,
-        });
-      } else {
-        checkPageBreak(6);
-        doc.setFont('Helvetica', 'oblique');
-        doc.setFontSize(9.5);
-        doc.setTextColor(156, 163, 175);
-        doc.text('No items recorded', margin + 3, y);
-        y += 5.5;
-      }
-
-      y += 4.5;
-    });
-  } else {
-    renderProgressRichBlocksToPDF(doc, noteText, {
-      margin,
-      pageWidth,
-      leftIndent: 0,
-      getY: () => y,
-      setY: (nextY) => {
-        y = nextY;
-      },
-      checkPageBreak,
-      baseFontSize: 10.5,
-    });
-  }
+    renderMoveLayerBodyPDF(layer);
+    y += 2;
+  });
 
   doc.save(`${buildReportFilenameBase(sprintTitle)}.pdf`);
 };
@@ -2242,14 +2412,44 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
 export const generateProgressReportDOC = async (
   options: ProgressReportExportOptions
 ): Promise<void> => {
-  const { sprintTitle, day, totalDays, noteText, headerLines = [], sections = [] } = options;
+  const {
+    sprintTitle,
+    sprintSubtitle,
+    day,
+    totalDays,
+    noteText,
+    headerLines = [],
+    sections = [],
+    moveLayers = [],
+  } = options;
   const displayTitle = sanitizeXmlText(sprintTitle || 'Sprint') || 'Sprint';
+  const displaySubtitle = sanitizeXmlText(sprintSubtitle || '').trim();
   const dateLabel = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
-  const moveText = totalDays ? `Move ${day} of ${totalDays}` : `Move ${day}`;
+
+  const orderedLayers: ProgressReportMoveLayer[] =
+    Array.isArray(moveLayers) && moveLayers.length > 0
+      ? [...moveLayers]
+          .filter((l) => l && typeof l.noteText === 'string' && l.noteText.trim().length > 0)
+          .sort((a, b) => a.day - b.day)
+      : [
+          {
+            day,
+            noteText,
+            headerLines,
+            sections,
+          },
+        ];
+
+  const moveProgressionLabel =
+    orderedLayers.length > 1
+      ? `Moves ${orderedLayers.map((l) => l.day).join(' → ')}${totalDays ? ` (of ${totalDays})` : ''}`
+      : totalDays
+        ? `Move ${day} of ${totalDays}`
+        : `Move ${day}`;
 
   const children: (Paragraph | Table)[] = [
     new Paragraph({
@@ -2268,7 +2468,7 @@ export const generateProgressReportDOC = async (
       ],
     }),
     new Paragraph({
-      spacing: { before: 0, after: 60 },
+      spacing: { before: 0, after: displaySubtitle ? 40 : 60 },
       children: [
         new TextRun({
           text: displayTitle,
@@ -2279,105 +2479,199 @@ export const generateProgressReportDOC = async (
         }),
       ],
     }),
+  ];
+
+  if (displaySubtitle) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 0, after: 70 },
+        children: [
+          new TextRun({
+            text: displaySubtitle,
+            font: 'Arial',
+            size: 22,
+            color: '4B5563',
+          }),
+        ],
+      })
+    );
+  }
+
+  children.push(
     new Paragraph({
-      spacing: { before: 0, after: 220 },
+      spacing: { before: 0, after: 200 },
       border: {
         bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB', space: 10 },
       },
       children: [
         new TextRun({
-          text: `${moveText}  •  ${dateLabel}`,
+          text: `${moveProgressionLabel}  •  ${dateLabel}`,
           font: 'Arial',
           size: 19,
           color: '6B7280',
         }),
       ],
-    }),
-  ];
+    })
+  );
 
-  if (sections.length > 0) {
-    const cleanHeaderText = headerLines.map((l) => l.trim()).filter(Boolean).join('\n');
-    if (cleanHeaderText) {
-      children.push(...renderProgressRichBlocksToDocx(cleanHeaderText, 24));
+  orderedLayers.forEach((layer, idx) => {
+    if (idx > 0) {
+      children.push(
+        new Paragraph({
+          spacing: { before: 220, after: 180 },
+          border: {
+            top: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB', space: 12 },
+          },
+          children: [],
+        })
+      );
     }
 
-    sections.forEach((section) => {
-      const bodyText = section.bodyLines.join('\n');
-      const bodyChildren = bodyText.trim()
-        ? renderProgressRichBlocksToDocx(bodyText, 20)
-        : [
-            new Paragraph({
-              spacing: { before: 40, after: 40 },
-              children: [
-                new TextRun({
-                  text: 'No items recorded',
-                  font: 'Arial',
-                  size: 20,
-                  italics: true,
-                  color: '9CA3AF',
-                }),
-              ],
-            }),
-          ];
+    const moveBadgeText = totalDays ? `MOVE ${layer.day} OF ${totalDays}` : `MOVE ${layer.day}`;
+    const stageTag =
+      orderedLayers.length > 1
+        ? `Stage ${idx + 1} of ${orderedLayers.length}`
+        : `Move ${layer.day} Progress`;
 
-      children.push(
-        new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
-          columnWidths: [9746],
-          borders: {
-            top: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
-            bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
-            left: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
-            right: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
-            insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'E5E7EB' },
-          },
-          rows: [
-            new TableRow({
-              children: [
-                new TableCell({
-                  width: { size: 100, type: WidthType.PERCENTAGE },
-                  shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F6FAF8' },
-                  margins: { top: 110, bottom: 110, left: 170, right: 170 },
-                  children: [
-                    new Paragraph({
-                      children: [
-                        new TextRun({
-                          text: `${sanitizeXmlText(section.number)}.  `,
-                          font: 'Arial',
-                          size: 22,
-                          bold: true,
-                          color: '0E7850',
-                        }),
-                        new TextRun({
-                          text: sanitizeXmlText(section.title),
-                          font: 'Arial',
-                          size: 22,
-                          bold: true,
-                          color: '111827',
-                        }),
-                      ],
-                    }),
-                  ],
-                }),
-              ],
-            }),
-            new TableRow({
-              children: [
-                new TableCell({
-                  width: { size: 100, type: WidthType.PERCENTAGE },
-                  margins: { top: 110, bottom: 110, left: 170, right: 170 },
-                  children: bodyChildren,
-                }),
-              ],
-            }),
-          ],
-        }),
-        new Paragraph({ spacing: { before: 0, after: 110 }, children: [] })
-      );
-    });
-  } else {
-    children.push(...renderProgressRichBlocksToDocx(noteText, 21));
-  }
+    // Move Notation Banner (kept together with first content block)
+    children.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        columnWidths: [9746],
+        borders: {
+          top: { style: BorderStyle.SINGLE, size: 6, color: 'D1E7DD' },
+          bottom: { style: BorderStyle.SINGLE, size: 6, color: 'D1E7DD' },
+          left: { style: BorderStyle.SINGLE, size: 24, color: '0E7850' },
+          right: { style: BorderStyle.SINGLE, size: 6, color: 'D1E7DD' },
+        },
+        rows: [
+          new TableRow({
+            cantSplit: true,
+            children: [
+              new TableCell({
+                width: { size: 100, type: WidthType.PERCENTAGE },
+                shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'EDF7F2' },
+                margins: { top: 100, bottom: 100, left: 170, right: 170 },
+                children: [
+                  new Paragraph({
+                    keepNext: true,
+                    children: [
+                      new TextRun({
+                        text: moveBadgeText,
+                        font: 'Arial',
+                        size: 22,
+                        bold: true,
+                        color: '0E7850',
+                      }),
+                      new TextRun({
+                        text: `   •   ${stageTag}`,
+                        font: 'Arial',
+                        size: 18,
+                        color: '4B5563',
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+      new Paragraph({ spacing: { before: 0, after: 80 }, keepNext: true, children: [] })
+    );
+
+    const parsedLayer =
+      Array.isArray(layer.sections) && layer.sections.length > 0
+        ? {
+            headerLines: Array.isArray(layer.headerLines) ? layer.headerLines : [],
+            sections: layer.sections,
+          }
+        : parseProgressNoteSections(layer.noteText || '');
+
+    if (parsedLayer.sections.length > 0) {
+      const cleanHeaderText = formatLayerHeaderText(parsedLayer.headerLines);
+      if (cleanHeaderText) {
+        children.push(...renderProgressRichBlocksToDocx(cleanHeaderText, 23));
+      }
+
+      parsedLayer.sections.forEach((section) => {
+        const bodyText = section.bodyLines.join('\n');
+        const bodyChildren = bodyText.trim()
+          ? renderProgressRichBlocksToDocx(bodyText, 20)
+          : [
+              new Paragraph({
+                spacing: { before: 40, after: 40 },
+                children: [
+                  new TextRun({
+                    text: 'No items recorded',
+                    font: 'Arial',
+                    size: 20,
+                    italics: true,
+                    color: '9CA3AF',
+                  }),
+                ],
+              }),
+            ];
+
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            columnWidths: [9746],
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              left: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              right: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'E5E7EB' },
+            },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F6FAF8' },
+                    margins: { top: 110, bottom: 110, left: 170, right: 170 },
+                    children: [
+                      new Paragraph({
+                        children: [
+                          new TextRun({
+                            text: `${sanitizeXmlText(section.number)}.  `,
+                            font: 'Arial',
+                            size: 22,
+                            bold: true,
+                            color: '0E7850',
+                          }),
+                          new TextRun({
+                            text: sanitizeXmlText(section.title),
+                            font: 'Arial',
+                            size: 22,
+                            bold: true,
+                            color: '111827',
+                          }),
+                        ],
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    margins: { top: 110, bottom: 110, left: 170, right: 170 },
+                    children: bodyChildren,
+                  }),
+                ],
+              }),
+            ],
+          }),
+          new Paragraph({ spacing: { before: 0, after: 110 }, children: [] })
+        );
+      });
+    } else {
+      children.push(...renderProgressRichBlocksToDocx(layer.noteText || '', 21));
+    }
+  });
 
   const doc = new Document({
     sections: [

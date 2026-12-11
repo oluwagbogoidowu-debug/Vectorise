@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
-import { ArrowRight, ChevronDown, Coins, Download, FileText, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Coins, Download, FileText, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
@@ -10,7 +10,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { userService } from '../services/userService';
 import { Participant, ParticipantSprint, Sprint } from '../types';
 import { triggerHaptic, hapticPatterns } from '../utils/haptics';
-import { generateProgressReportDOC, generateProgressReportPDF } from '../utils/pdfGenerator';
+import { generateProgressReportDOC, generateProgressReportPDF, parseProgressNoteSections } from '../utils/pdfGenerator';
 import { ClaimCoinQuickDrawer } from './ClaimCoinQuickDrawer';
 
 const PROGRESS_REPORT_DOWNLOAD_COIN_COST = 25;
@@ -23,6 +23,7 @@ interface FullBleedProgressNoteSlideProps {
   enrollmentId?: string;
   sprintTitle?: string;
   noteText: string;
+  moveNotes?: Array<{ day: number; noteText: string }>;
   onContinue: () => void;
   isCoachPreview?: boolean;
   onExitPreview?: () => void;
@@ -30,17 +31,6 @@ interface FullBleedProgressNoteSlideProps {
   enrollment?: Partial<ParticipantSprint> | null;
   selectedTier?: 'standard' | 'complete' | null;
   onDownloadUnlocked?: () => void;
-}
-
-interface ParsedAccordionSection {
-  number: string;
-  title: string;
-  bodyLines: string[];
-}
-
-interface ParsedProgressNote {
-  headerLines: string[];
-  sections: ParsedAccordionSection[];
 }
 
 const STEP_REPORT_HEADING_REGEX = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
@@ -221,54 +211,6 @@ export const ProgressNoteRichContent: React.FC<{
   return <div className="w-full text-left">{elements}</div>;
 };
 
-const parseProgressNoteSections = (rawText: string): ParsedProgressNote => {
-  const lines = rawText.split(/\r?\n/);
-  const headerLines: string[] = [];
-  const sections: ParsedAccordionSection[] = [];
-  let currentSection: ParsedAccordionSection | null = null;
-
-  const headingRegex = /^\s*(0?\d{1,2})[.\):]\s+(.+?)\s*$/;
-
-  for (const line of lines) {
-    const match = line.match(headingRegex);
-    if (match) {
-      if (currentSection) {
-        sections.push(currentSection);
-      }
-      currentSection = {
-        number: match[1],
-        title: match[2].trim(),
-        bodyLines: [],
-      };
-    } else if (currentSection) {
-      currentSection.bodyLines.push(line);
-    } else {
-      headerLines.push(line);
-    }
-  }
-
-  if (currentSection) {
-    sections.push(currentSection);
-  }
-
-  // Trim leading/trailing empty lines from header and each section body
-  const trimBlankEdges = (arr: string[]) => {
-    let start = 0;
-    let end = arr.length - 1;
-    while (start <= end && !arr[start].trim()) start++;
-    while (end >= start && !arr[end].trim()) end--;
-    return arr.slice(start, end + 1);
-  };
-
-  return {
-    headerLines: trimBlankEdges(headerLines),
-    sections: sections.map((sec) => ({
-      ...sec,
-      bodyLines: trimBlankEdges(sec.bodyLines),
-    })),
-  };
-};
-
 export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProps> = ({
   isOpen,
   day,
@@ -277,6 +219,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
   enrollmentId,
   sprintTitle,
   noteText,
+  moveNotes,
   onContinue,
   isCoachPreview,
   onExitPreview,
@@ -287,6 +230,27 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const PAGE_SIZE = 4;
+
+  const moveEntries = useMemo(() => {
+    if (Array.isArray(moveNotes) && moveNotes.length > 0) {
+      return moveNotes
+        .filter((m) => m && typeof m.noteText === 'string' && m.noteText.trim().length > 0)
+        .sort((a, b) => a.day - b.day);
+    }
+    if (noteText && noteText.trim()) {
+      return [{ day, noteText }];
+    }
+    return [];
+  }, [moveNotes, noteText, day]);
+
+  const defaultMoveDay = useMemo(() => {
+    if (moveEntries.some((m) => m.day === day)) return day;
+    return moveEntries.length > 0 ? moveEntries[moveEntries.length - 1].day : day;
+  }, [moveEntries, day]);
+
+  const [activeMoveDay, setActiveMoveDay] = useState<number>(defaultMoveDay);
+  const [movePageOffset, setMovePageOffset] = useState<number>(0);
   const [openIndices, setOpenIndices] = useState<Set<number>>(() => new Set([0]));
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
   const [isCoinGateModalOpen, setIsCoinGateModalOpen] = useState(false);
@@ -294,11 +258,29 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
   const [progressDownloadUnlockedLocal, setProgressDownloadUnlockedLocal] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<'doc' | 'pdf' | null>(null);
 
-  const parsed = useMemo(() => parseProgressNoteSections(noteText || ''), [noteText]);
+  const activeEntry = useMemo(
+    () =>
+      moveEntries.find((m) => m.day === activeMoveDay) ||
+      moveEntries[moveEntries.length - 1] ||
+      null,
+    [moveEntries, activeMoveDay]
+  );
+
+  const activeDisplayDay = activeEntry?.day || day;
+  const displayedNoteText = activeEntry?.noteText || noteText || '';
+
+  const downloadNoteText = useMemo(() => {
+    if (moveEntries.length > 0) {
+      return moveEntries.map((m) => m.noteText).join('\n\n');
+    }
+    return noteText || '';
+  }, [moveEntries, noteText]);
+
+  const parsed = useMemo(() => parseProgressNoteSections(displayedNoteText), [displayedNoteText]);
   const hasAccordion = parsed.sections.length > 0;
   const isStructured = useMemo(
-    () => !hasAccordion && isStructuredProgressReport(noteText || ''),
-    [hasAccordion, noteText]
+    () => !hasAccordion && isStructuredProgressReport(displayedNoteText),
+    [hasAccordion, displayedNoteText]
   );
 
   // Download starts showing on Move 3, 4, 5+ (Move 1 and Move 2 show report only without download button)
@@ -323,15 +305,18 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 
   useEffect(() => {
     if (isOpen) {
+      setActiveMoveDay(defaultMoveDay);
+      const activeIdx = moveEntries.findIndex((m) => m.day === defaultMoveDay);
+      setMovePageOffset(activeIdx >= 0 ? Math.max(0, activeIdx - (PAGE_SIZE - 1)) : 0);
       setOpenIndices(new Set([0]));
       setIsDownloadModalOpen(false);
       setIsCoinGateModalOpen(false);
       setIsUnlockingDownload(false);
       setDownloadingFormat(null);
     }
-  }, [isOpen, noteText]);
+  }, [isOpen, defaultMoveDay, moveEntries.length]);
 
-  if (!isOpen || !noteText || !noteText.trim()) return null;
+  if (!isOpen || !displayedNoteText.trim()) return null;
 
   const handleOpenDownloadAction = () => {
     triggerHaptic(hapticPatterns.light);
@@ -388,13 +373,22 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
     if (downloadingFormat) return;
     triggerHaptic(hapticPatterns.light);
     setDownloadingFormat(format);
+    const orderedMoveLayers = moveEntries.map((entry) => {
+      const entryParsed = parseProgressNoteSections(entry.noteText);
+      return {
+        day: entry.day,
+        noteText: entry.noteText,
+        headerLines: entryParsed.headerLines,
+        sections: entryParsed.sections,
+      };
+    });
     const payload = {
-      sprintTitle: sprintTitle?.trim() || 'Sprint',
+      sprintTitle: sprintTitle?.trim() || sprint?.title?.trim() || 'Sprint',
+      sprintSubtitle: sprint?.subtitle?.trim() || undefined,
       day,
       totalDays,
-      noteText,
-      headerLines: parsed.headerLines,
-      sections: parsed.sections,
+      noteText: downloadNoteText,
+      moveLayers: orderedMoveLayers,
     };
     try {
       if (format === 'pdf') {
@@ -431,33 +425,107 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
       </div>
 
       {/* Top Header Bar */}
-      <div className="relative z-10 w-full max-w-md mx-auto flex justify-between items-center pt-2 pb-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#0E7850]/10 border border-[#0E7850]/20 rounded-full text-[#0E7850]">
+      <div className="relative z-10 w-full max-w-md mx-auto flex justify-between items-center gap-2 pt-2 pb-2">
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#0E7850]/10 border border-[#0E7850]/20 rounded-full text-[#0E7850] shrink-0">
           <Sparkles className="w-3.5 h-3.5 text-[#0E7850] animate-pulse" />
           <span className="text-xs font-black uppercase tracking-wider">
-            Move {day} Progress
+            Move {activeDisplayDay} Progress
           </span>
         </div>
 
-        {isCoachPreview && onExitPreview && (
-          <button
-            type="button"
-            onClick={onExitPreview}
-            className="w-9 h-9 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full transition-all cursor-pointer flex items-center justify-center shadow-xs active:scale-95 shrink-0"
-            title="Exit Preview"
-            aria-label="Exit Preview"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {moveEntries.length > 1 && (() => {
+            const maxOffset = Math.max(0, moveEntries.length - PAGE_SIZE);
+            const safeOffset = Math.min(movePageOffset, maxOffset);
+            const canGoLeft = safeOffset > 0;
+            const canGoRight = safeOffset + PAGE_SIZE < moveEntries.length;
+            const visibleEntries = moveEntries.slice(safeOffset, safeOffset + PAGE_SIZE);
+
+            return (
+              <div
+                className="flex items-center gap-1 bg-white border border-gray-200/80 rounded-xl p-1 shadow-2xs"
+                role="navigation"
+                aria-label="Switch Move progress card"
+              >
+                {canGoLeft && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(hapticPatterns.light);
+                      setMovePageOffset(Math.max(0, safeOffset - 1));
+                    }}
+                    className="w-6 h-6 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition-all cursor-pointer select-none active:scale-95"
+                    title="Previous Moves"
+                    aria-label="Previous Moves"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  </button>
+                )}
+
+                {visibleEntries.map((entry) => {
+                  const isCurrentSelected = entry.day === activeDisplayDay;
+                  return (
+                    <button
+                      key={entry.day}
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(hapticPatterns.light);
+                        setActiveMoveDay(entry.day);
+                        setOpenIndices(new Set([0]));
+                      }}
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-black transition-all cursor-pointer select-none active:scale-95 ${
+                        isCurrentSelected
+                          ? 'bg-[#0E7850] text-white shadow-xs scale-105'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                      title={`Move ${entry.day} Progress`}
+                      aria-label={`Move ${entry.day} Progress`}
+                      aria-pressed={isCurrentSelected}
+                    >
+                      {entry.day}
+                    </button>
+                  );
+                })}
+
+                {canGoRight && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(hapticPatterns.light);
+                      setMovePageOffset(Math.min(maxOffset, safeOffset + 1));
+                    }}
+                    className="w-6 h-6 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition-all cursor-pointer select-none active:scale-95"
+                    title="Later Moves"
+                    aria-label="Later Moves"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+          {isCoachPreview && onExitPreview && (
+            <button
+              type="button"
+              onClick={onExitPreview}
+              className="w-9 h-9 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full transition-all cursor-pointer flex items-center justify-center shadow-xs active:scale-95 shrink-0"
+              title="Exit Preview"
+              aria-label="Exit Preview"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Progress Note Content */}
       <main className={`relative z-10 max-w-md w-full mx-auto flex-1 flex flex-col ${isStructured ? 'justify-start pt-4 pb-8' : 'justify-center py-6'} items-start`}>
         <motion.div
-          initial={{ y: 20, opacity: 0 }}
+          key={activeDisplayDay}
+          initial={{ y: 16, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          transition={{ delay: 0.1, duration: 0.45 }}
+          transition={{ delay: 0.06, duration: 0.32 }}
           className={`w-full text-left ${isStructured ? 'py-2' : 'my-auto py-4'}`}
         >
           {hasAccordion ? (
@@ -547,10 +615,10 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
               </div>
             </div>
           ) : isStructured ? (
-            <ProgressNoteRichContent noteText={noteText} />
+            <ProgressNoteRichContent noteText={displayedNoteText} />
           ) : (
             <p className="text-2xl sm:text-3xl md:text-4xl font-black text-gray-900 tracking-tight leading-tight whitespace-pre-line">
-              {noteText}
+              {displayedNoteText}
             </p>
           )}
         </motion.div>

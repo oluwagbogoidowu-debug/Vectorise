@@ -5,7 +5,7 @@ import { sprintService } from '../../services/sprintService';
 import { sprintAnalyticsService } from '../../services/sprintAnalyticsService';
 import FormattedText from '../../components/FormattedText';
 
-import { formatInterpolatedText, compileCumulativeProgressReportNote, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, DualInputState, isStepVisibleForSprint, resolveUserMetadataValue } from '../../src/utils/stepPlaceholderUtils';
+import { formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, DualInputState, isStepVisibleForSprint, resolveUserMetadataValue } from '../../src/utils/stepPlaceholderUtils';
 import LocalLogo from '../../components/LocalLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import { createPortal } from 'react-dom';
@@ -275,6 +275,7 @@ const SprintPreview: React.FC = () => {
     const [pendingProgressNoteSlide, setPendingProgressNoteSlide] = useState<{
         day: number;
         formattedNote: string;
+        moveNotes?: ProgressReportMoveEntry[];
         onContinue: () => void;
     } | null>(null);
     const [previewEnrollment, setPreviewEnrollment] = useState<ParticipantSprint | null>(null);
@@ -504,7 +505,7 @@ const SprintPreview: React.FC = () => {
             };
             localStorage.setItem('pending_first_action', safeJSONStringify(pendingObj));
 
-            const formattedProgressNote = compileCumulativeProgressReportNote({
+            const previewMoveEntries = compileProgressReportMoveEntries({
                 upToDay: previewDay,
                 allDaysContent: sprint?.dailyContent,
                 currentDayContent: currentDayContent || day1Content,
@@ -512,6 +513,7 @@ const SprintPreview: React.FC = () => {
                 allDaysInputs: nextAllInputs,
                 userOrMetadata: user,
             });
+            const formattedProgressNote = previewMoveEntries.map((e) => e.noteText).join('\n\n');
 
             const openAuthBottomBar = () => {
                 setShowLockModal(true);
@@ -522,6 +524,7 @@ const SprintPreview: React.FC = () => {
                 setPendingProgressNoteSlide({
                     day: previewDay,
                     formattedNote: formattedProgressNote,
+                    moveNotes: previewMoveEntries,
                     onContinue: openAuthBottomBar,
                 });
             } else {
@@ -610,7 +613,7 @@ const SprintPreview: React.FC = () => {
             sprintAnalyticsService.trackMove1Success(targetTrackId, user?.id);
         }
 
-        const formattedProgressNote = compileCumulativeProgressReportNote({
+        const previewMoveEntries = compileProgressReportMoveEntries({
             upToDay: previewDay,
             allDaysContent: sprint?.dailyContent,
             currentDayContent: currentDayContent || day1Content,
@@ -618,6 +621,7 @@ const SprintPreview: React.FC = () => {
             allDaysInputs: nextAllInputs,
             userOrMetadata: user,
         });
+        const formattedProgressNote = previewMoveEntries.map((e) => e.noteText).join('\n\n');
 
         const proceedToDaySuccess = () => {
             navigate('/participant/day-success', { state: daySuccessState, replace: true });
@@ -627,6 +631,7 @@ const SprintPreview: React.FC = () => {
             setPendingProgressNoteSlide({
                 day: previewDay,
                 formattedNote: formattedProgressNote,
+                moveNotes: previewMoveEntries,
                 onContinue: proceedToDaySuccess,
             });
         } else {
@@ -3601,6 +3606,7 @@ const SprintPreview: React.FC = () => {
                 enrollmentId={previewEnrollment?.id}
                 sprintTitle={sprint?.title}
                 noteText={pendingProgressNoteSlide?.formattedNote || ''}
+                moveNotes={pendingProgressNoteSlide?.moveNotes}
                 isCoachPreview={isCoachPreview}
                 sprint={sprint}
                 enrollment={previewEnrollment}

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import LocalLogo from '../../components/LocalLogo';
 import CustomSelect from '../../components/CustomSelect';
 
-import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, compileCumulativeProgressReportNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
+import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
 import { normalizeMultiTextDailyContent, sprintService } from '../../services/sprintService';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 import FullBleedProgressNoteSlide, { ProgressNoteRichContent } from '../../components/FullBleedProgressNoteSlide';
@@ -86,7 +86,7 @@ export default function DailyActionWorkspace({
   const [activeHintTabMap, setActiveHintTabMap] = useState<Record<string, number>>({});
   const [activeStepVersionMap, setActiveStepVersionMap] = useState<Record<string, number>>({});
   const [showHelpSheet, setShowHelpSheet] = useState(false);
-  const [fullBleedProgressPreview, setFullBleedProgressPreview] = useState<{ day: number; noteText: string } | null>(null);
+  const [fullBleedProgressPreview, setFullBleedProgressPreview] = useState<{ day: number; noteText: string; moveNotes?: ProgressReportMoveEntry[] } | null>(null);
   const [activeSignalEditor, setActiveSignalEditor] = useState<{ dayNum: number; stepIdx: number; lblIndex: number } | null>(null);
   const [signalInputDraft, setSignalInputDraft] = useState('');
   const [activeLabelLinkSelector, setActiveLabelLinkSelector] = useState<{ dayNum: number; stepIdx: number; lblIndex: number } | null>(null);
@@ -3764,14 +3764,16 @@ export default function DailyActionWorkspace({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const cumulativeNote = compileCumulativeProgressReportNote({
+                                  const moveEntries = compileProgressReportMoveEntries({
                                     upToDay: dayNum,
                                     allDaysContent: sprint?.dailyContent,
                                     currentDayContent: dayContent,
-                                  }) || previewProgressText || dayContent.progressNote || '';
+                                  });
+                                  const cumulativeNote = moveEntries.map((e) => e.noteText).join('\n\n') || previewProgressText || dayContent.progressNote || '';
                                   setFullBleedProgressPreview({
                                     day: dayNum,
                                     noteText: cumulativeNote,
+                                    moveNotes: moveEntries.length > 0 ? moveEntries : undefined,
                                   });
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold transition-all active:scale-95 cursor-pointer shadow-2xs"
@@ -3933,6 +3935,7 @@ export default function DailyActionWorkspace({
         sprintId={sprint?.id}
         sprintTitle={sprint?.title}
         noteText={fullBleedProgressPreview?.noteText || ''}
+        moveNotes={fullBleedProgressPreview?.moveNotes}
         isCoachPreview={true}
         sprint={sprint}
         onContinue={() => setFullBleedProgressPreview(null)}

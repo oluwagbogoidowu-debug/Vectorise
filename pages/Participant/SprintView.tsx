@@ -25,7 +25,7 @@ import { toast } from "sonner";
 import { db } from "../../services/firebase";
 import FormattedText from "../../components/FormattedText";
 import PagedSprintDescription from "../../components/PagedSprintDescription";
-import { formatInterpolatedText, compileCumulativeProgressReportNote, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
+import { formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
 import CustomSelect from "../../components/CustomSelect";
 import LocalLogo from "../../components/LocalLogo";
 import SprintCompletionModal from "../../components/SprintCompletionModal";
@@ -1039,6 +1039,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   const [pendingProgressNoteSlide, setPendingProgressNoteSlide] = useState<{
     day: number;
     formattedNote: string;
+    moveNotes?: ProgressReportMoveEntry[];
     onContinue: () => void;
   } | null>(null);
   const [isDayCompletionModalOpen, setIsDayCompletionModalOpen] =
@@ -4208,7 +4209,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           sprintAnalyticsService.trackMove1Success(currentSprintId, user?.id);
         }
 
-        const formattedPreviewProgressNote = compileCumulativeProgressReportNote({
+        const previewMoveEntries = compileProgressReportMoveEntries({
           upToDay: viewingDay,
           allDaysContent: sprint?.dailyContent,
           currentDayContent: dayContent,
@@ -4216,6 +4217,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           allDaysInputs: updatedProgress,
           userOrMetadata: user,
         });
+        const formattedPreviewProgressNote = previewMoveEntries.map((e) => e.noteText).join('\n\n');
 
         const proceedPreviewTransition = () => {
           if (isLastDay) {
@@ -4252,6 +4254,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           setPendingProgressNoteSlide({
             day: viewingDay,
             formattedNote: formattedPreviewProgressNote,
+            moveNotes: previewMoveEntries,
             onContinue: proceedPreviewTransition,
           });
         } else {
@@ -4326,7 +4329,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
         triggerHaptic(hapticPatterns.success);
 
-        const formattedOfflineProgressNote = compileCumulativeProgressReportNote({
+        const offlineMoveEntries = compileProgressReportMoveEntries({
           upToDay: viewingDay,
           allDaysContent: sprint?.dailyContent,
           currentDayContent: dayContent,
@@ -4334,6 +4337,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           allDaysInputs: updatedProgress,
           userOrMetadata: user,
         });
+        const formattedOfflineProgressNote = offlineMoveEntries.map((e) => e.noteText).join('\n\n');
 
         const proceedOfflineTransition = () => {
           if (isLastDay && updatedProgress.every((p) => p.completed)) {
@@ -4359,6 +4363,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           setPendingProgressNoteSlide({
             day: viewingDay,
             formattedNote: formattedOfflineProgressNote,
+            moveNotes: offlineMoveEntries,
             onContinue: proceedOfflineTransition,
           });
         } else {
@@ -4443,7 +4448,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         sprintAnalyticsService.trackMove1Success(enrollment.sprint_id, user.id);
       }
 
-      const formattedOnlineProgressNote = compileCumulativeProgressReportNote({
+      const onlineMoveEntries = compileProgressReportMoveEntries({
         upToDay: viewingDay,
         allDaysContent: sprint?.dailyContent,
         currentDayContent: dayContent,
@@ -4451,6 +4456,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         allDaysInputs: updatedProgress,
         userOrMetadata: user,
       });
+      const formattedOnlineProgressNote = onlineMoveEntries.map((e) => e.noteText).join('\n\n');
 
       const proceedOnlineTransition = () => {
         if (isLastDay && updatedProgress.every((p) => p.completed)) {
@@ -4477,6 +4483,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         setPendingProgressNoteSlide({
           day: viewingDay,
           formattedNote: formattedOnlineProgressNote,
+          moveNotes: onlineMoveEntries,
           onContinue: proceedOnlineTransition,
         });
       } else {
@@ -5041,6 +5048,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         enrollmentId={enrollment?.id}
         sprintTitle={sprint?.title}
         noteText={pendingProgressNoteSlide?.formattedNote || ''}
+        moveNotes={pendingProgressNoteSlide?.moveNotes}
         isCoachPreview={isPreview}
         onExitPreview={isPreview ? handleExitPreview : undefined}
         sprint={sprint}

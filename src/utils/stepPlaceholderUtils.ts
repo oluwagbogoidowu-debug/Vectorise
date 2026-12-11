@@ -3782,18 +3782,23 @@ export function getHintTokensForBridgeNote(
   return tokens;
 }
 
+export interface ProgressReportMoveEntry {
+  day: number;
+  noteText: string;
+}
+
 /**
- * Compiles progress notes cumulatively from Move 1 through `upToDay`.
- * Move 1 -> Move 1 only; Move 2 -> Move 1 + Move 2; Move N -> Moves 1..N.
+ * Resolves formatted progress note entries per Move from Move 1 through `upToDay`.
+ * Each Move retains its own card entry so Move 1 renders Move 1, Move 2 renders Move 2, etc.
  */
-export function compileCumulativeProgressReportNote(options: {
+export function compileProgressReportMoveEntries(options: {
   upToDay: number;
   allDaysContent?: any[];
   currentDayContent?: any;
   currentInputs?: any;
   allDaysInputs?: any[] | Record<number, any>;
   userOrMetadata?: any;
-}): string {
+}): ProgressReportMoveEntry[] {
   const {
     upToDay,
     allDaysContent = [],
@@ -3804,7 +3809,7 @@ export function compileCumulativeProgressReportNote(options: {
   } = options;
 
   const targetDay = Math.max(1, Number(upToDay) || 1);
-  const compiledSections: string[] = [];
+  const entries: ProgressReportMoveEntry[] = [];
 
   const getInputsForDay = (d: number): any => {
     if (d === targetDay && currentInputs !== undefined && currentInputs !== null) {
@@ -3860,9 +3865,26 @@ export function compileCumulativeProgressReportNote(options: {
     ).trim();
 
     if (formatted) {
-      compiledSections.push(formatted);
+      entries.push({ day: d, noteText: formatted });
     }
   }
 
-  return compiledSections.join('\n\n');
+  return entries;
+}
+
+/**
+ * Compiles progress notes cumulatively from Move 1 through `upToDay`.
+ * Move 1 -> Move 1 only; Move 2 -> Move 1 + Move 2; Move N -> Moves 1..N.
+ */
+export function compileCumulativeProgressReportNote(options: {
+  upToDay: number;
+  allDaysContent?: any[];
+  currentDayContent?: any;
+  currentInputs?: any;
+  allDaysInputs?: any[] | Record<number, any>;
+  userOrMetadata?: any;
+}): string {
+  return compileProgressReportMoveEntries(options)
+    .map((entry) => entry.noteText)
+    .join('\n\n');
 }
