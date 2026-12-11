@@ -330,8 +330,8 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
               </h1>
 
               {/* SprintView-matching Action Step Section Heading */}
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-black uppercase tracking-[0.25em] text-[#0E7850]">
-                <span className="w-2 h-2 rounded-full bg-[#0E7850] inline-block shrink-0" />
+              <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-black uppercase tracking-[0.2em] text-[#0E7850]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#0E7850] inline-block shrink-0" />
                 <span>
                   Move {activeCard.day} • Action Step {activeCard.stepIndex + 1}
                 </span>
