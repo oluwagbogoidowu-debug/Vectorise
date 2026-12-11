@@ -9,7 +9,7 @@ import { isRegistryIncomplete, isSprintIncomplete, getSprintPaymentMode } from '
 import { useAuth } from '../../contexts/AuthContext';
 import { ALL_CATEGORIES } from '../../services/mockData';
 import { OUTCOME_TAGS } from '../../constants/sprintConstants';
-import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, StickyNote, RotateCcw, Download, Upload, FileText, Trophy } from 'lucide-react';
+import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, Maximize2, StickyNote, RotateCcw, Download, Upload, FileText, Trophy } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import SprintCard from '../../components/SprintCard';
@@ -464,6 +464,7 @@ const EditSprint: React.FC = () => {
   const [sprintViewKebabOpen, setSprintViewKebabOpen] = useState(false);
   const [sprintViewMoveMenuOpen, setSprintViewMoveMenuOpen] = useState(false);
   const [pendingSprintViewProgressNote, setPendingSprintViewProgressNote] = useState<string | null>(null);
+  const [fullBleedProgressNotePreview, setFullBleedProgressNotePreview] = useState<{ day: number; noteText: string } | null>(null);
   const [showCompletionPreview, setShowCompletionPreview] = useState(false);
   const [editSettings, setEditSettings] = useState<Partial<Sprint>>({});
   const [isActionPreviewModalOpen, setIsActionPreviewModalOpen] = useState(false);
@@ -6878,11 +6879,6 @@ const EditSprint: React.FC = () => {
 
                     {/* Progress Note Section - Shown as full-bleed last slide after clicking Done in action step */}
                     {(() => {
-                        const progressTokens = getHintTokensForBridgeNote(selectedDay, sprint.dailyContent, currentContent);
-                        const stepCodingTokens = progressTokens.filter(t => t.stepNum > 0);
-                        const metadataCodingTokens = progressTokens.filter(
-                            t => t.stepNum === 0 && (t.token === '{Metadata}' || t.token.toLowerCase().includes('receive'))
-                        );
                         const progressValidation = validateStepPlaceholders(
                             currentContent.progressNote || '',
                             999,
@@ -6898,31 +6894,6 @@ const EditSprint: React.FC = () => {
                             null,
                             sprint.dailyContent
                         );
-                        const insertIntoProgressNote = (token: string) => {
-                            const textarea = document.getElementById('edit-sprint-progress-note-textarea') as HTMLTextAreaElement | null;
-                            const currentVal = currentContent.progressNote || '';
-                            if (textarea && typeof textarea.selectionStart === 'number' && typeof textarea.selectionEnd === 'number') {
-                                const start = textarea.selectionStart;
-                                const end = textarea.selectionEnd;
-                                const before = currentVal.slice(0, start);
-                                const after = currentVal.slice(end);
-                                const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
-                                const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
-                                const inserted = `${needsLeadingSpace ? ' ' : ''}${token}${needsTrailingSpace ? ' ' : ''}`;
-                                const nextVal = before + inserted + after;
-                                handleContentChange('progressNote', nextVal);
-                                const nextCursorPos = before.length + inserted.length;
-                                requestAnimationFrame(() => {
-                                    const el = document.getElementById('edit-sprint-progress-note-textarea') as HTMLTextAreaElement | null;
-                                    if (el) {
-                                        el.focus();
-                                        el.setSelectionRange(nextCursorPos, nextCursorPos);
-                                    }
-                                });
-                            } else {
-                                insertHintToken(currentVal, (val) => handleContentChange('progressNote', val), token);
-                            }
-                        };
 
                         return (
                             <div className="bg-white border border-gray-100 rounded-[2rem] p-6 shadow-sm space-y-3 mt-6" id="tour-step-progress-note">
@@ -6940,7 +6911,7 @@ const EditSprint: React.FC = () => {
                                     )}
                                 </div>
                                 <p className="text-[10px] text-gray-500 font-medium leading-relaxed">
-                                    Shown as a full-bleed slide right after participants click Done in Move {selectedDay}'s action step. Clicking Continue takes them to the Bridge Card or Move Success page. Inject Metadata and M-Step coding below.
+                                    Shown as a full-bleed slide right after participants click Done in Move {selectedDay}'s action step. Clicking Continue takes them to the Bridge Card or Move Success page.
                                 </p>
 
                                 {isAdmin && !isFoundational && originalSprint && (
@@ -6959,51 +6930,6 @@ const EditSprint: React.FC = () => {
                                     placeholder="Write a progress reflection summarizing their action step (e.g. You chose {M1 Step 1} for {Metadata Primary Goal receive})..."
                                 />
 
-                                {/* Inject M-Step Coding & Metadata Tokens */}
-                                <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 space-y-2.5">
-                                    {stepCodingTokens.length > 0 && (
-                                        <div className="space-y-1.5">
-                                            <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 block">
-                                                Inject Move / Step Coding:
-                                            </span>
-                                            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                                                {stepCodingTokens.map((tk) => (
-                                                    <button
-                                                        key={tk.token}
-                                                        type="button"
-                                                        onClick={() => insertIntoProgressNote(tk.token)}
-                                                        className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-emerald-50 text-gray-700 hover:text-emerald-700 border border-gray-200 hover:border-emerald-300 rounded-lg transition-all cursor-pointer font-mono shadow-2xs"
-                                                        title={`Insert ${tk.token} at cursor`}
-                                                    >
-                                                        + {tk.token}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {metadataCodingTokens.length > 0 && (
-                                        <div className="space-y-1.5 pt-1 border-t border-gray-200/60">
-                                            <span className="text-[9px] font-black uppercase tracking-wider text-purple-700 block">
-                                                Inject Metadata:
-                                            </span>
-                                            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                                                {metadataCodingTokens.map((tk) => (
-                                                    <button
-                                                        key={tk.token}
-                                                        type="button"
-                                                        onClick={() => insertIntoProgressNote(tk.token)}
-                                                        className="px-2 py-1 text-[10px] font-bold bg-purple-50/70 hover:bg-purple-100 text-purple-800 border border-purple-200/80 rounded-lg transition-all cursor-pointer shadow-2xs"
-                                                        title={`Insert ${tk.token} at cursor`}
-                                                    >
-                                                        + {tk.label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-
                                 {/* Validation warning if invalid */}
                                 {!progressValidation.isValid && progressValidation.invalidReason && (
                                     <p className="text-[10px] text-rose-600 font-bold bg-rose-50 p-2.5 rounded-xl border border-rose-100">
@@ -7014,9 +6940,26 @@ const EditSprint: React.FC = () => {
                                 {/* Live Interpolated Preview */}
                                 {currentContent.progressNote && currentContent.progressNote.trim() && (
                                     <div className="bg-emerald-50/40 border border-emerald-100/60 rounded-xl p-3 text-left">
-                                        <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1.5">
-                                            Participant Slide Preview:
-                                        </span>
+                                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700">
+                                                Participant Slide Preview:
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setFullBleedProgressNotePreview({
+                                                        day: selectedDay,
+                                                        noteText: previewProgressText || currentContent.progressNote || '',
+                                                    })
+                                                }
+                                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold transition-all active:scale-95 cursor-pointer shadow-2xs"
+                                                title="Open full-bleed progress report preview"
+                                                aria-label="Open full-bleed progress report preview"
+                                            >
+                                                <Maximize2 className="w-3 h-3" />
+                                                <span>Full Bleed</span>
+                                            </button>
+                                        </div>
                                         <div className="bg-white rounded-lg p-3 border border-gray-100">
                                             <ProgressNoteRichContent
                                                 noteText={previewProgressText || currentContent.progressNote}
@@ -9313,6 +9256,18 @@ const EditSprint: React.FC = () => {
             setShowDaySuccessPreview(true);
           }
         }}
+      />
+
+      <FullBleedProgressNoteSlide
+        isOpen={fullBleedProgressNotePreview !== null}
+        day={fullBleedProgressNotePreview?.day || selectedDay}
+        totalDays={sprint?.duration}
+        sprintId={sprint?.id}
+        sprintTitle={sprint?.title}
+        noteText={fullBleedProgressNotePreview?.noteText || ''}
+        isCoachPreview={true}
+        onContinue={() => setFullBleedProgressNotePreview(null)}
+        onExitPreview={() => setFullBleedProgressNotePreview(null)}
       />
 
       <CoachDaySuccessPreviewModal

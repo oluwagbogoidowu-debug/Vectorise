@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sprint, DailyContent } from '../../types';
-import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon, Upload, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon, Upload, RefreshCw, Maximize2 } from 'lucide-react';
 import { toast } from 'sonner';
 import LocalLogo from '../../components/LocalLogo';
 import CustomSelect from '../../components/CustomSelect';
@@ -8,7 +8,7 @@ import CustomSelect from '../../components/CustomSelect';
 import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, formatInterpolatedText, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints } from '../../src/utils/stepPlaceholderUtils';
 import { normalizeMultiTextDailyContent, sprintService } from '../../services/sprintService';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
-import { ProgressNoteRichContent } from '../../components/FullBleedProgressNoteSlide';
+import FullBleedProgressNoteSlide, { ProgressNoteRichContent } from '../../components/FullBleedProgressNoteSlide';
 
 const extractYouTubeId = (url: string): string | null => {
   if (!url) return null;
@@ -86,6 +86,7 @@ export default function DailyActionWorkspace({
   const [activeHintTabMap, setActiveHintTabMap] = useState<Record<string, number>>({});
   const [activeStepVersionMap, setActiveStepVersionMap] = useState<Record<string, number>>({});
   const [showHelpSheet, setShowHelpSheet] = useState(false);
+  const [fullBleedProgressPreview, setFullBleedProgressPreview] = useState<{ day: number; noteText: string } | null>(null);
   const [activeSignalEditor, setActiveSignalEditor] = useState<{ dayNum: number; stepIdx: number; lblIndex: number } | null>(null);
   const [signalInputDraft, setSignalInputDraft] = useState('');
   const [activeLabelLinkSelector, setActiveLabelLinkSelector] = useState<{ dayNum: number; stepIdx: number; lblIndex: number } | null>(null);
@@ -3698,11 +3699,6 @@ export default function DailyActionWorkspace({
 
                   {/* Progress Note Section - Shown as full-bleed last slide after clicking Done in action step */}
                   {(() => {
-                    const progressTokens = getHintTokensForBridgeNote(dayNum, sprint?.dailyContent, dayContent);
-                    const stepCodingTokens = progressTokens.filter(t => t.stepNum > 0);
-                    const metadataCodingTokens = progressTokens.filter(
-                      t => t.stepNum === 0 && (t.token === '{Metadata}' || t.token.toLowerCase().includes('receive'))
-                    );
                     const progressValidation = validateStepPlaceholders(
                       dayContent.progressNote || '',
                       999,
@@ -3719,32 +3715,6 @@ export default function DailyActionWorkspace({
                       sprint?.dailyContent
                     );
                     const textareaId = `smart-progress-note-textarea-${dayNum}`;
-                    const insertIntoSmartProgressNote = (token: string) => {
-                      setSelectedDay(dayNum);
-                      const textarea = document.getElementById(textareaId) as HTMLTextAreaElement | null;
-                      const currentVal = dayContent.progressNote || '';
-                      if (textarea && typeof textarea.selectionStart === 'number' && typeof textarea.selectionEnd === 'number') {
-                        const start = textarea.selectionStart;
-                        const end = textarea.selectionEnd;
-                        const before = currentVal.slice(0, start);
-                        const after = currentVal.slice(end);
-                        const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
-                        const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
-                        const inserted = `${needsLeadingSpace ? ' ' : ''}${token}${needsTrailingSpace ? ' ' : ''}`;
-                        const nextVal = before + inserted + after;
-                        updateFieldForDay(dayNum, 'progressNote', nextVal);
-                        const nextCursorPos = before.length + inserted.length;
-                        requestAnimationFrame(() => {
-                          const el = document.getElementById(textareaId) as HTMLTextAreaElement | null;
-                          if (el) {
-                            el.focus();
-                            el.setSelectionRange(nextCursorPos, nextCursorPos);
-                          }
-                        });
-                      } else {
-                        insertHintToken(currentVal, (val) => updateFieldForDay(dayNum, 'progressNote', val), token);
-                      }
-                    };
 
                     return (
                       <div className="mt-6 pt-6 border-t border-gray-150 space-y-3">
@@ -3762,7 +3732,7 @@ export default function DailyActionWorkspace({
                           )}
                         </div>
                         <p className="text-[10px] text-gray-500 font-medium leading-relaxed">
-                          Shown full-bleed after clicking Done on Move {dayNum}'s action step. Clicking Continue takes them to the Bridge Card or Move Success page. Inject Metadata and M-Step coding below.
+                          Shown full-bleed after clicking Done on Move {dayNum}'s action step. Clicking Continue takes them to the Bridge Card or Move Success page.
                         </p>
 
                         <textarea
@@ -3777,51 +3747,6 @@ export default function DailyActionWorkspace({
                           placeholder="Write a progress reflection (e.g. Great work on {M1 Step 1} for {Metadata Primary Goal receive})..."
                         />
 
-                        {/* Inject M-Step Coding & Metadata Tokens */}
-                        <div className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 space-y-2.5">
-                          {stepCodingTokens.length > 0 && (
-                            <div className="space-y-1.5">
-                              <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 block">
-                                Inject Move / Step Coding:
-                              </span>
-                              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                                {stepCodingTokens.map((tk) => (
-                                  <button
-                                    key={tk.token}
-                                    type="button"
-                                    onClick={() => insertIntoSmartProgressNote(tk.token)}
-                                    className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-emerald-50 text-gray-700 hover:text-emerald-700 border border-gray-200 hover:border-emerald-300 rounded-lg transition-all cursor-pointer font-mono shadow-2xs"
-                                    title={`Insert ${tk.token} at cursor`}
-                                  >
-                                    + {tk.token}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {metadataCodingTokens.length > 0 && (
-                            <div className="space-y-1.5 pt-1 border-t border-gray-200/60">
-                              <span className="text-[9px] font-black uppercase tracking-wider text-purple-700 block">
-                                Inject Metadata:
-                              </span>
-                              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                                {metadataCodingTokens.map((tk) => (
-                                  <button
-                                    key={tk.token}
-                                    type="button"
-                                    onClick={() => insertIntoSmartProgressNote(tk.token)}
-                                    className="px-2 py-1 text-[10px] font-bold bg-purple-50/70 hover:bg-purple-100 text-purple-800 border border-purple-200/80 rounded-lg transition-all cursor-pointer shadow-2xs"
-                                    title={`Insert ${tk.token} at cursor`}
-                                  >
-                                    + {tk.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
                         {/* Validation warning if invalid */}
                         {!progressValidation.isValid && progressValidation.invalidReason && (
                           <p className="text-[10px] text-rose-600 font-bold bg-rose-50 p-2 rounded-xl border border-rose-100">
@@ -3832,9 +3757,26 @@ export default function DailyActionWorkspace({
                         {/* Live Interpolated Preview */}
                         {dayContent.progressNote && dayContent.progressNote.trim() && (
                           <div className="bg-emerald-50/40 border border-emerald-100/60 rounded-xl p-3 text-left">
-                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 block mb-1.5">
-                              Participant Slide Preview:
-                            </span>
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700">
+                                Participant Slide Preview:
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFullBleedProgressPreview({
+                                    day: dayNum,
+                                    noteText: previewProgressText || dayContent.progressNote || '',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold transition-all active:scale-95 cursor-pointer shadow-2xs"
+                                title="Open full-bleed progress report preview"
+                                aria-label="Open full-bleed progress report preview"
+                              >
+                                <Maximize2 className="w-3 h-3" />
+                                <span>Full Bleed</span>
+                              </button>
+                            </div>
                             <div className="bg-white rounded-lg p-3 border border-gray-100">
                               <ProgressNoteRichContent
                                 noteText={previewProgressText || dayContent.progressNote}
@@ -3978,6 +3920,18 @@ export default function DailyActionWorkspace({
           </div>
         </>
       )}
+
+      <FullBleedProgressNoteSlide
+        isOpen={fullBleedProgressPreview !== null}
+        day={fullBleedProgressPreview?.day || selectedDay}
+        totalDays={sprint?.duration}
+        sprintId={sprint?.id}
+        sprintTitle={sprint?.title}
+        noteText={fullBleedProgressPreview?.noteText || ''}
+        isCoachPreview={true}
+        onContinue={() => setFullBleedProgressPreview(null)}
+        onExitPreview={() => setFullBleedProgressPreview(null)}
+      />
     </div>
   );
 }

@@ -1,4 +1,19 @@
 import { jsPDF } from 'jspdf';
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Footer,
+  Packer,
+  PageBreak,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import { Sprint, DailyContent } from '../types';
 import {
   parseStepVersions,
@@ -187,6 +202,449 @@ const extractCompiledMoveData = (sprint: Sprint, dayContent: DailyContent): Comp
     riseReportFramings,
     submissionPrompt: (dayContent?.submissionPrompt || '').trim(),
   };
+};
+
+// ---------------------------------------------------------------------------
+// Unified Rich Progress Report Parser & Sanitization Helpers
+// (Matches ProgressNoteRichContent & FullBleedProgressNoteSlide on-screen)
+// ---------------------------------------------------------------------------
+
+const STEP_REPORT_HEADING_REGEX =
+  /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
+
+const PROGRESS_INLINE_TOKEN_REGEX =
+  /(__BTBLOCK_\d+__|`[^`]+`|\{(?:\s*[dDmM](?:ay|ove)?\s*\d+\s+)?\s*[sS]?tep\s*\d+(?:[.:_]\d+)?(?:\s*[oO][pP]\s*\d+(?:[.:_]\d+)?)?(?:\s*(?:list|normal|hide|sentence|disconnect|main|h|s|l|n|d|m))?\}|\*\*[^*]+\*\*|\*[^*]+\*)/gi;
+
+const STANDALONE_PLACEHOLDER_REGEX =
+  /^\{(?:\s*[dDmM](?:ay|ove)?\s*\d+\s+)?\s*[sS]?tep\s*\d+(?:[.:_]\d+)?(?:\s*[oO][pP]\s*\d+(?:[.:_]\d+)?)?(?:\s*(?:list|normal|hide|sentence|disconnect|main|h|s|l|n|d|m))?\}$/i;
+
+type RichInlineSegment = {
+  kind: 'text' | 'bold' | 'italic' | 'chip';
+  text: string;
+};
+
+type ProgressRichBlock =
+  | { kind: 'blank' }
+  | { kind: 'hr' }
+  | { kind: 'stepHeading'; text: string }
+  | { kind: 'heading'; level: number; segments: RichInlineSegment[] }
+  | { kind: 'bullet'; segments: RichInlineSegment[] }
+  | { kind: 'quote'; segments: RichInlineSegment[] }
+  | { kind: 'chipBlock'; text: string }
+  | { kind: 'paragraph'; segments: RichInlineSegment[] };
+
+const sanitizeForPdf = (input: string): string =>
+  (input || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2192|->/g, '->')
+    .replace(/\u21A0|=>/g, '=>')
+    .replace(/\u2022/g, '-')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '')
+    .trimEnd();
+
+/**
+ * Strips XML 1.0 illegal control characters and unpaired UTF-16 surrogates so Word/Docs/Pages
+ * never flag the generated .docx as corrupted regardless of pasted characters.
+ */
+const sanitizeXmlText = (input: string): string =>
+  (input || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g, (m) =>
+      m.length === 2 ? m[0] : ''
+    );
+
+const extractBacktickBlocks = (input: string): { masked: string; blocks: string[] } => {
+  const blocks: string[] = [];
+  const masked = (input || '').replace(/`([^`]+)`/g, (_m, inner) => {
+    const idx = blocks.length;
+    blocks.push(String(inner).trim());
+    return `__BTBLOCK_${idx}__`;
+  });
+  return { masked, blocks };
+};
+
+const parseRichInlineSegments = (
+  text: string,
+  backtickBlocks: string[]
+): RichInlineSegment[] => {
+  const segments: RichInlineSegment[] = [];
+  PROGRESS_INLINE_TOKEN_REGEX.lastIndex = 0;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = PROGRESS_INLINE_TOKEN_REGEX.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({ kind: 'text', text: text.slice(lastIdx, match.index) });
+    }
+    const tok = match[0];
+    if (tok.startsWith('__BTBLOCK_') && tok.endsWith('__')) {
+      const idx = parseInt(tok.slice(10, -2), 10);
+      segments.push({ kind: 'chip', text: backtickBlocks[idx] ?? '' });
+    } else if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
+      segments.push({ kind: 'chip', text: tok.slice(1, -1).trim() });
+    } else if (tok.startsWith('{') && tok.endsWith('}')) {
+      segments.push({ kind: 'chip', text: tok });
+    } else if (tok.startsWith('**') && tok.endsWith('**')) {
+      segments.push({ kind: 'bold', text: tok.slice(2, -2) });
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      segments.push({ kind: 'italic', text: tok.slice(1, -1) });
+    } else {
+      segments.push({ kind: 'text', text: tok });
+    }
+    lastIdx = match.index + tok.length;
+  }
+
+  if (lastIdx < text.length) {
+    segments.push({ kind: 'text', text: text.slice(lastIdx) });
+  }
+
+  return segments.filter((s) => s.text.length > 0);
+};
+
+const parseProgressRichBlocks = (rawText: string): ProgressRichBlock[] => {
+  if (!rawText || !rawText.trim()) return [];
+  const { masked, blocks } = extractBacktickBlocks(rawText);
+  const lines = masked.split(/\r?\n/);
+  const result: ProgressRichBlock[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      result.push({ kind: 'blank' });
+      continue;
+    }
+
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      result.push({ kind: 'hr' });
+      continue;
+    }
+
+    const stepHeadingMatch = trimmed.match(STEP_REPORT_HEADING_REGEX);
+    if (stepHeadingMatch) {
+      result.push({ kind: 'stepHeading', text: stepHeadingMatch[1].trim() });
+      continue;
+    }
+
+    const mdHeadingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (mdHeadingMatch) {
+      result.push({
+        kind: 'heading',
+        level: mdHeadingMatch[1].length,
+        segments: parseRichInlineSegments(mdHeadingMatch[2].trim(), blocks),
+      });
+      continue;
+    }
+
+    const standaloneBoldMatch = trimmed.match(/^\*\*([^*]+)\*\*$/);
+    if (standaloneBoldMatch) {
+      result.push({
+        kind: 'heading',
+        level: 3,
+        segments: [{ kind: 'bold', text: standaloneBoldMatch[1].trim() }],
+      });
+      continue;
+    }
+
+    const bulletMatch = trimmed.match(/^([•\-\*\+↠→]|->|=>)\s+(.+)$/);
+    if (bulletMatch) {
+      result.push({
+        kind: 'bullet',
+        segments: parseRichInlineSegments(bulletMatch[2].trim(), blocks),
+      });
+      continue;
+    }
+
+    const btOnlyMatch = trimmed.match(/^__BTBLOCK_(\d+)__$/);
+    if (btOnlyMatch) {
+      const idx = parseInt(btOnlyMatch[1], 10);
+      result.push({ kind: 'chipBlock', text: blocks[idx] ?? '' });
+      continue;
+    }
+
+    if (STANDALONE_PLACEHOLDER_REGEX.test(trimmed)) {
+      result.push({ kind: 'chipBlock', text: trimmed });
+      continue;
+    }
+
+    if (trimmed.startsWith('> ')) {
+      result.push({
+        kind: 'quote',
+        segments: parseRichInlineSegments(trimmed.slice(2).trim(), blocks),
+      });
+      continue;
+    }
+
+    result.push({
+      kind: 'paragraph',
+      segments: parseRichInlineSegments(trimmed, blocks),
+    });
+  }
+
+  return result;
+};
+
+const renderProgressRichBlocksToPDF = (
+  doc: jsPDF,
+  rawText: string,
+  opts: {
+    margin: number;
+    pageWidth: number;
+    leftIndent?: number;
+    getY: () => number;
+    setY: (nextY: number) => void;
+    checkPageBreak: (neededHeight: number) => void;
+    baseFontSize?: number;
+  }
+) => {
+  const {
+    margin,
+    pageWidth,
+    leftIndent = 0,
+    getY,
+    setY,
+    checkPageBreak,
+    baseFontSize = 10,
+  } = opts;
+  const contentWidth = pageWidth - margin * 2;
+  const blocks = parseProgressRichBlocks(rawText);
+
+  const applyPdfFontForSegment = (kind: RichInlineSegment['kind'], fontSize: number, forceItalic = false) => {
+    if (kind === 'chip') {
+      doc.setFont('Courier', 'normal');
+      doc.setFontSize(Math.max(8.5, fontSize - 0.5));
+      doc.setTextColor(17, 24, 39);
+    } else if (kind === 'bold') {
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(fontSize);
+      doc.setTextColor(17, 24, 39);
+    } else if (kind === 'italic' || forceItalic) {
+      doc.setFont('Helvetica', 'oblique');
+      doc.setFontSize(fontSize);
+      doc.setTextColor(75, 85, 99);
+    } else {
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(fontSize);
+      doc.setTextColor(55, 65, 81);
+    }
+  };
+
+  const renderInlineSegmentsLineWrapped = (
+    segments: RichInlineSegment[],
+    startX: number,
+    maxWidth: number,
+    fontSize: number,
+    lineHeight: number,
+    forceItalic = false,
+    beforeFirstLine?: (lineY: number) => void
+  ) => {
+    type WordPiece = {
+      text: string;
+      kind: RichInlineSegment['kind'];
+      width: number;
+    };
+
+    const pieces: WordPiece[] = [];
+    for (const seg of segments) {
+      const cleaned = sanitizeForPdf(seg.text).replace(/\n+/g, ' ');
+      if (!cleaned) continue;
+      applyPdfFontForSegment(seg.kind, fontSize, forceItalic);
+      if (seg.kind === 'chip') {
+        const chipWords = cleaned.split(/(\s+)/).filter((p) => p.length > 0);
+        // Keep short chips intact if they fit on a line, split long ones gently
+        const totalChipW = doc.getTextWidth(cleaned) + 3.2;
+        if (totalChipW <= maxWidth) {
+          pieces.push({ text: cleaned, kind: 'chip', width: totalChipW });
+        } else {
+          for (const cw of chipWords) {
+            pieces.push({ text: cw, kind: 'chip', width: doc.getTextWidth(cw) + 2 });
+          }
+        }
+      } else {
+        const tokens = cleaned.split(/(\s+)/).filter((p) => p.length > 0);
+        for (const t of tokens) {
+          pieces.push({ text: t, kind: seg.kind, width: doc.getTextWidth(t) });
+        }
+      }
+    }
+
+    if (pieces.length === 0) return;
+
+    const lines: WordPiece[][] = [];
+    let currentLine: WordPiece[] = [];
+    let currentLineW = 0;
+
+    for (const piece of pieces) {
+      const isWhitespace = /^\s+$/.test(piece.text);
+      if (currentLine.length === 0 && isWhitespace) continue;
+
+      if (currentLine.length > 0 && currentLineW + piece.width > maxWidth) {
+        while (currentLine.length > 0 && /^\s+$/.test(currentLine[currentLine.length - 1].text)) {
+          currentLine.pop();
+        }
+        if (currentLine.length > 0) lines.push(currentLine);
+        currentLine = isWhitespace ? [] : [piece];
+        currentLineW = isWhitespace ? 0 : piece.width;
+      } else {
+        currentLine.push(piece);
+        currentLineW += piece.width;
+      }
+    }
+    if (currentLine.length > 0) lines.push(currentLine);
+
+    lines.forEach((linePieces, lineIdx) => {
+      checkPageBreak(lineHeight + 1);
+      const y = getY();
+      if (lineIdx === 0 && beforeFirstLine) {
+        beforeFirstLine(y);
+      }
+
+      let cursorX = startX;
+      for (const p of linePieces) {
+        applyPdfFontForSegment(p.kind, fontSize, forceItalic);
+        if (p.kind === 'chip') {
+          const textW = doc.getTextWidth(p.text);
+          const boxW = Math.min(maxWidth, textW + 3.2);
+          doc.setFillColor(242, 243, 245);
+          doc.roundedRect(cursorX, y - 3.6, boxW, 4.8, 1.1, 1.1, 'F');
+          doc.setTextColor(17, 24, 39);
+          doc.text(p.text, cursorX + 1.6, y);
+          cursorX += boxW + 0.6;
+        } else {
+          doc.text(p.text, cursorX, y);
+          cursorX += doc.getTextWidth(p.text);
+        }
+      }
+      setY(y + lineHeight);
+    });
+  };
+
+  for (const block of blocks) {
+    if (block.kind === 'blank') {
+      setY(getY() + 2.6);
+      continue;
+    }
+
+    if (block.kind === 'hr') {
+      checkPageBreak(5);
+      const y = getY();
+      doc.setDrawColor(229, 231, 235);
+      doc.setLineWidth(0.3);
+      doc.line(margin + leftIndent, y, pageWidth - margin, y);
+      setY(y + 4);
+      continue;
+    }
+
+    if (block.kind === 'stepHeading') {
+      setY(getY() + 1.8);
+      const cleanHeading = sanitizeForPdf(block.text);
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(11.5);
+      doc.setTextColor(17, 24, 39);
+      const wrapped = doc.splitTextToSize(cleanHeading, contentWidth - leftIndent);
+      for (const line of wrapped) {
+        checkPageBreak(6);
+        const y = getY();
+        doc.text(line, margin + leftIndent, y);
+        setY(y + 5.4);
+      }
+      setY(getY() + 1.2);
+      continue;
+    }
+
+    if (block.kind === 'heading') {
+      setY(getY() + 1.4);
+      const headingSize = block.level <= 2 ? 12 : 11;
+      renderInlineSegmentsLineWrapped(
+        block.segments.map((s) => ({ ...s, kind: s.kind === 'chip' ? 'chip' : 'bold' })),
+        margin + leftIndent,
+        contentWidth - leftIndent,
+        headingSize,
+        5.5
+      );
+      setY(getY() + 1.2);
+      continue;
+    }
+
+    if (block.kind === 'chipBlock') {
+      const cleanChip = sanitizeForPdf(block.text) || ' ';
+      const chipFontSize = Math.max(9, baseFontSize - 0.5);
+      doc.setFont('Courier', 'normal');
+      doc.setFontSize(chipFontSize);
+      const chipLinesRaw = cleanChip.split(/\r?\n/);
+      const wrappedChipLines: string[] = [];
+      for (const cl of chipLinesRaw) {
+        const subLines = doc.splitTextToSize(cl || ' ', contentWidth - leftIndent - 8);
+        wrappedChipLines.push(...subLines);
+      }
+      const lineStep = 4.9;
+      const boxHeight = wrappedChipLines.length * lineStep + 3.4;
+      checkPageBreak(boxHeight + 3.5);
+      const maxLineW = wrappedChipLines.reduce(
+        (maxW: number, l: string) => Math.max(maxW, doc.getTextWidth(l)),
+        0
+      );
+      const pillWidth = Math.min(contentWidth - leftIndent, Math.max(12, maxLineW + 7));
+      const startY = getY();
+      doc.setFillColor(242, 243, 245);
+      doc.roundedRect(margin + leftIndent, startY - 3.8, pillWidth, boxHeight, 1.5, 1.5, 'F');
+      doc.setTextColor(17, 24, 39);
+      let cy = startY;
+      for (const line of wrappedChipLines) {
+        doc.text(line, margin + leftIndent + 3.5, cy);
+        cy += lineStep;
+      }
+      setY(cy + 3.0);
+      continue;
+    }
+
+    if (block.kind === 'bullet') {
+      renderInlineSegmentsLineWrapped(
+        block.segments,
+        margin + leftIndent + 6.5,
+        contentWidth - leftIndent - 8,
+        baseFontSize,
+        5.1,
+        false,
+        (lineY) => {
+          doc.setFillColor(14, 120, 80);
+          doc.circle(margin + leftIndent + 2.5, lineY - 1.1, 0.8, 'F');
+        }
+      );
+      setY(getY() + 0.9);
+      continue;
+    }
+
+    if (block.kind === 'quote') {
+      renderInlineSegmentsLineWrapped(
+        block.segments,
+        margin + leftIndent + 5,
+        contentWidth - leftIndent - 6,
+        baseFontSize,
+        5.2,
+        true,
+        (lineY) => {
+          doc.setDrawColor(14, 120, 80);
+          doc.setLineWidth(0.7);
+          doc.line(margin + leftIndent + 1.5, lineY - 3.5, margin + leftIndent + 1.5, lineY + 1);
+        }
+      );
+      setY(getY() + 1.2);
+      continue;
+    }
+
+    renderInlineSegmentsLineWrapped(
+      block.segments,
+      margin + leftIndent,
+      contentWidth - leftIndent,
+      baseFontSize,
+      5.2
+    );
+    setY(getY() + 1.2);
+  }
 };
 
 const renderMovesToPDF = (
@@ -581,7 +1039,17 @@ const renderMovesToPDF = (
       doc.setTextColor(17, 24, 39);
       doc.text(`Move ${compiled.moveNumber} Progress Note`, margin, y);
       y += 6;
-      renderMarkdownBlockPDF(compiled.progressNote, 2, 10);
+      renderProgressRichBlocksToPDF(doc, compiled.progressNote, {
+        margin,
+        pageWidth,
+        leftIndent: 2,
+        getY: () => y,
+        setY: (nextY) => {
+          y = nextY;
+        },
+        checkPageBreak,
+        baseFontSize: 10,
+      });
       y += 5;
     }
 
@@ -642,266 +1110,921 @@ const renderMovesToPDF = (
   doc.save(filename);
 };
 
-const renderMarkdownToHtml = (rawText: string): string => {
-  if (!rawText.trim()) return '';
+const buildDocxInlineRuns = (
+  segments: RichInlineSegment[],
+  options: {
+    sizeHalfPt?: number;
+    defaultColor?: string;
+    forceBold?: boolean;
+    forceItalics?: boolean;
+  } = {}
+): TextRun[] => {
+  const {
+    sizeHalfPt = 21,
+    defaultColor = '374151',
+    forceBold = false,
+    forceItalics = false,
+  } = options;
+
+  const runs: TextRun[] = [];
+  for (const seg of segments) {
+    const cleanText = sanitizeXmlText(seg.text);
+    if (!cleanText) continue;
+
+    if (seg.kind === 'chip') {
+      runs.push(
+        new TextRun({
+          text: ` ${cleanText} `,
+          font: 'Consolas',
+          size: Math.max(18, sizeHalfPt - 2),
+          color: '111827',
+          shading: {
+            type: ShadingType.CLEAR,
+            color: 'auto',
+            fill: 'F2F3F5',
+          },
+        })
+      );
+    } else if (seg.kind === 'bold' || forceBold) {
+      runs.push(
+        new TextRun({
+          text: cleanText,
+          font: 'Arial',
+          size: sizeHalfPt,
+          bold: true,
+          italics: forceItalics,
+          color: '111827',
+        })
+      );
+    } else if (seg.kind === 'italic' || forceItalics) {
+      runs.push(
+        new TextRun({
+          text: cleanText,
+          font: 'Arial',
+          size: sizeHalfPt,
+          italics: true,
+          color: '4B5563',
+        })
+      );
+    } else {
+      runs.push(
+        new TextRun({
+          text: cleanText,
+          font: 'Arial',
+          size: sizeHalfPt,
+          color: defaultColor,
+        })
+      );
+    }
+  }
+  return runs;
+};
+
+const renderProgressRichBlocksToDocx = (
+  rawText: string,
+  sizeHalfPt = 21
+): (Paragraph | Table)[] => {
+  const blocks = parseProgressRichBlocks(rawText);
+  const children: (Paragraph | Table)[] = [];
+
+  for (const block of blocks) {
+    if (block.kind === 'blank') {
+      continue;
+    }
+
+    if (block.kind === 'hr') {
+      children.push(
+        new Paragraph({
+          spacing: { before: 120, after: 120 },
+          border: {
+            bottom: {
+              style: BorderStyle.SINGLE,
+              size: 4,
+              color: 'E5E7EB',
+              space: 4,
+            },
+          },
+          children: [],
+        })
+      );
+      continue;
+    }
+
+    if (block.kind === 'stepHeading') {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 220, after: 70 },
+          children: [
+            new TextRun({
+              text: sanitizeXmlText(block.text),
+              font: 'Arial',
+              size: 24,
+              bold: true,
+              color: '111827',
+            }),
+          ],
+        })
+      );
+      continue;
+    }
+
+    if (block.kind === 'heading') {
+      const runs = buildDocxInlineRuns(block.segments, {
+        sizeHalfPt: block.level <= 2 ? 25 : 22,
+        defaultColor: '111827',
+        forceBold: true,
+      });
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 180, after: 70 },
+          children: runs,
+        })
+      );
+      continue;
+    }
+
+    if (block.kind === 'chipBlock') {
+      const cleanLines = sanitizeXmlText(block.text).split(/\r?\n/);
+      const isMultiLine = cleanLines.length > 1;
+      if (isMultiLine) {
+        const chipRuns: TextRun[] = [];
+        cleanLines.forEach((ln, idx) => {
+          chipRuns.push(
+            new TextRun({
+              text: ln || ' ',
+              font: 'Consolas',
+              size: 20,
+              color: '111827',
+              break: idx > 0 ? 1 : undefined,
+            })
+          );
+        });
+        children.push(
+          new Paragraph({
+            spacing: { before: 40, after: 140, line: 300 },
+            shading: {
+              type: ShadingType.CLEAR,
+              color: 'auto',
+              fill: 'F2F3F5',
+            },
+            indent: { left: 120, right: 120 },
+            children: chipRuns,
+          })
+        );
+      } else {
+        const single = cleanLines[0] ?? '';
+        children.push(
+          new Paragraph({
+            spacing: { before: 20, after: 140 },
+            children: [
+              new TextRun({
+                text: `  ${single}  `,
+                font: 'Consolas',
+                size: 20,
+                color: '111827',
+                shading: {
+                  type: ShadingType.CLEAR,
+                  color: 'auto',
+                  fill: 'F2F3F5',
+                },
+              }),
+            ],
+          })
+        );
+      }
+      continue;
+    }
+
+    if (block.kind === 'bullet') {
+      const runs = buildDocxInlineRuns(block.segments, { sizeHalfPt });
+      children.push(
+        new Paragraph({
+          indent: { left: 320, hanging: 180 },
+          spacing: { before: 40, after: 80, line: 320 },
+          children: [
+            new TextRun({
+              text: '•  ',
+              font: 'Arial',
+              size: sizeHalfPt,
+              bold: true,
+              color: '0E7850',
+            }),
+            ...runs,
+          ],
+        })
+      );
+      continue;
+    }
+
+    if (block.kind === 'quote') {
+      const runs = buildDocxInlineRuns(block.segments, {
+        sizeHalfPt,
+        defaultColor: '4B5563',
+        forceItalics: true,
+      });
+      children.push(
+        new Paragraph({
+          indent: { left: 220 },
+          spacing: { before: 80, after: 100, line: 320 },
+          border: {
+            left: {
+              style: BorderStyle.SINGLE,
+              size: 18,
+              color: '0E7850',
+              space: 10,
+            },
+          },
+          children: runs,
+        })
+      );
+      continue;
+    }
+
+    const runs = buildDocxInlineRuns(block.segments, { sizeHalfPt });
+    children.push(
+      new Paragraph({
+        spacing: { before: 50, after: 100, line: 320 },
+        children: runs,
+      })
+    );
+  }
+
+  return children;
+};
+
+const renderCurriculumMarkdownToDocx = (rawText: string, sizeHalfPt = 20): Paragraph[] => {
+  if (!rawText || !rawText.trim()) return [];
   const lines = rawText.split(/\r?\n/);
-  let html = '';
-  let inUl = false;
-  let inOl = false;
+  const paragraphs: Paragraph[] = [];
 
-  const closeLists = () => {
-    if (inUl) {
-      html += '</ul>';
-      inUl = false;
-    }
-    if (inOl) {
-      html += '</ol>';
-      inOl = false;
-    }
-  };
-
-  const formatInlineHtml = (text: string): string =>
-    escapeHtml(text)
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/__([^_]+)__/g, '<strong>$1</strong>')
-      .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?;:]|$)/g, '$1<em>$2</em>')
-      .replace(/(^|\s)_([^_\n]+)_(?=\s|[.,!?;:]|$)/g, '$1<em>$2</em>');
-
-  lines.forEach((rawLine) => {
+  for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (!trimmed) {
-      closeLists();
-      html += '<p style="margin:4pt 0;"></p>';
-      return;
-    }
+    if (!trimmed) continue;
 
     if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      closeLists();
-      html += '<hr style="border:none;border-top:1px solid #E5E7EB;margin:8pt 0;" />';
-      return;
+      paragraphs.push(
+        new Paragraph({
+          spacing: { before: 100, after: 100 },
+          border: {
+            bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E5E7EB', space: 4 },
+          },
+          children: [],
+        })
+      );
+      continue;
     }
 
     const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
-      closeLists();
-      const size = headingMatch[1].length === 1 ? '13pt' : '11.5pt';
-      html += `<h4 style="font-size:${size};font-weight:700;color:#111827;margin:8pt 0 4pt 0;">${formatInlineHtml(headingMatch[2])}</h4>`;
-      return;
+      const hRuns = buildDocxInlineRuns(parseRichInlineSegments(headingMatch[2].trim(), []), {
+        sizeHalfPt: headingMatch[1].length === 1 ? 25 : 22,
+        defaultColor: '111827',
+        forceBold: true,
+      });
+      paragraphs.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 140, after: 60 },
+          children: hRuns,
+        })
+      );
+      continue;
     }
 
     const bulletMatch = trimmed.match(/^([•\-\*\+↠→]|->|=>)\s+(.+)$/);
     if (bulletMatch) {
-      if (inOl) {
-        html += '</ol>';
-        inOl = false;
-      }
-      if (!inUl) {
-        html += '<ul style="margin:4pt 0 6pt 18pt;padding:0;color:#374151;font-size:10.5pt;line-height:1.5;">';
-        inUl = true;
-      }
-      html += `<li style="margin-bottom:3pt;">${formatInlineHtml(bulletMatch[2])}</li>`;
-      return;
+      const runs = buildDocxInlineRuns(parseRichInlineSegments(bulletMatch[2].trim(), []), {
+        sizeHalfPt,
+      });
+      paragraphs.push(
+        new Paragraph({
+          indent: { left: 300, hanging: 180 },
+          spacing: { before: 30, after: 60, line: 300 },
+          children: [
+            new TextRun({
+              text: '•  ',
+              font: 'Arial',
+              size: sizeHalfPt,
+              bold: true,
+              color: '0E7850',
+            }),
+            ...runs,
+          ],
+        })
+      );
+      continue;
     }
 
-    const numMatch = trimmed.match(/^(\d+)[\.\)]\s+(.+)$/);
+    const numMatch = trimmed.match(/^(\d+[\.\)])\s+(.+)$/);
     if (numMatch) {
-      if (inUl) {
-        html += '</ul>';
-        inUl = false;
-      }
-      if (!inOl) {
-        html += '<ol style="margin:4pt 0 6pt 18pt;padding:0;color:#374151;font-size:10.5pt;line-height:1.5;">';
-        inOl = true;
-      }
-      html += `<li style="margin-bottom:3pt;">${formatInlineHtml(numMatch[2])}</li>`;
-      return;
+      const runs = buildDocxInlineRuns(parseRichInlineSegments(numMatch[2].trim(), []), {
+        sizeHalfPt,
+      });
+      paragraphs.push(
+        new Paragraph({
+          indent: { left: 320, hanging: 220 },
+          spacing: { before: 30, after: 60, line: 300 },
+          children: [
+            new TextRun({
+              text: `${sanitizeXmlText(numMatch[1])} `,
+              font: 'Arial',
+              size: sizeHalfPt,
+              bold: true,
+              color: '0E7850',
+            }),
+            ...runs,
+          ],
+        })
+      );
+      continue;
     }
 
-    closeLists();
     if (trimmed.startsWith('> ')) {
-      html += `<blockquote style="border-left:3pt solid #0E7850;padding-left:10pt;margin:6pt 0;color:#4B5563;font-style:italic;font-size:10.5pt;">${formatInlineHtml(trimmed.slice(2).trim())}</blockquote>`;
-    } else {
-      html += `<p style="margin:4pt 0;color:#374151;font-size:10.5pt;line-height:1.55;">${formatInlineHtml(trimmed)}</p>`;
+      const runs = buildDocxInlineRuns(parseRichInlineSegments(trimmed.slice(2).trim(), []), {
+        sizeHalfPt,
+        defaultColor: '4B5563',
+        forceItalics: true,
+      });
+      paragraphs.push(
+        new Paragraph({
+          indent: { left: 200 },
+          spacing: { before: 60, after: 80, line: 300 },
+          border: {
+            left: { style: BorderStyle.SINGLE, size: 18, color: '0E7850', space: 10 },
+          },
+          children: runs,
+        })
+      );
+      continue;
     }
-  });
 
-  closeLists();
-  return html;
+    const runs = buildDocxInlineRuns(parseRichInlineSegments(trimmed, []), { sizeHalfPt });
+    paragraphs.push(
+      new Paragraph({
+        spacing: { before: 40, after: 80, line: 300 },
+        children: runs,
+      })
+    );
+  }
+
+  return paragraphs;
 };
 
-const renderMovesToDOC = (
+const triggerDocxDownload = async (doc: Document, filename: string): Promise<void> => {
+  const rawBlob = await Packer.toBlob(doc);
+  const typedBlob = new Blob([rawBlob], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const url = URL.createObjectURL(typedBlob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename.endsWith('.docx') ? filename : `${filename}.docx`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+};
+
+const renderMovesToDOC = async (
   sprint: Sprint,
   moves: DailyContent[],
   filename: string,
   isFullCurriculum: boolean
-) => {
-  const displayTitle = sprint.title || 'Sprint';
+): Promise<void> => {
+  const displayTitle = sanitizeXmlText(sprint.title || 'Sprint') || 'Sprint';
   const dateLabel = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   });
 
-  const sectionsHtml = moves
-    .map((rawMove, idx) => {
-      const compiled = extractCompiledMoveData(sprint, rawMove);
+  const children: (Paragraph | Table)[] = [];
 
-      const stepsHtml =
-        compiled.actionSteps.length > 0
-          ? compiled.actionSteps
-              .map((step) => {
-                const versHtml = step.versions
-                  .map((ver) => {
-                    const parts: string[] = [];
-                    if (step.versions.length > 1) {
-                      parts.push(
-                        `<p style="margin:6pt 0 3pt 0;font-size:9.5pt;font-weight:700;color:#4F46E5;">Context Version ${ver.versionIndex + 1} (${escapeHtml(ver.inputTypeLabel)})</p>`
-                      );
-                    }
-                    if (ver.prompt) {
-                      parts.push(renderMarkdownToHtml(ver.prompt));
-                    }
-                    if (ver.pollOptions.length > 0) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#4B5563;">Poll Options:</p><ol style="margin:2pt 0 6pt 18pt;padding:0;font-size:10pt;color:#374151;">${ver.pollOptions
-                          .map((o) => `<li style="margin-bottom:2pt;">${escapeHtml(o)}</li>`)
-                          .join('')}</ol>`
-                      );
-                    }
-                    if (ver.multiTextLabels.length > 0) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#4B5563;">Input Fields:</p><ul style="margin:2pt 0 6pt 18pt;padding:0;font-size:10pt;color:#374151;">${ver.multiTextLabels
-                          .map((l) => `<li style="margin-bottom:2pt;">${escapeHtml(l)}</li>`)
-                          .join('')}</ul>`
-                      );
-                    }
-                    if (ver.fillTemplate) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#0E7850;">Pre-filled Template:</p>${renderMarkdownToHtml(ver.fillTemplate)}`
-                      );
-                    }
-                    if (ver.hint) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#B4640A;">Hint:</p>${renderMarkdownToHtml(ver.hint)}`
-                      );
-                    }
-                    if (ver.coachNote) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#0E7850;">Coach Note:</p>${renderMarkdownToHtml(ver.coachNote)}`
-                      );
-                    }
-                    if (ver.footnote) {
-                      parts.push(
-                        `<p style="margin:5pt 0 2pt 0;font-size:9.5pt;font-weight:700;color:#4F46E5;">Footnote:</p>${renderMarkdownToHtml(ver.footnote)}`
-                      );
-                    }
-                    return parts.join('');
-                  })
-                  .join('<hr style="border:none;border-top:1px dashed #E5E7EB;margin:8pt 0;" />');
+  if (isFullCurriculum) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 0, after: 60 },
+        border: { top: { style: BorderStyle.SINGLE, size: 24, color: '0E7850', space: 10 } },
+        children: [
+          new TextRun({
+            text: 'FULL SPRINT CURRICULUM',
+            font: 'Arial',
+            size: 18,
+            bold: true,
+            color: '0E7850',
+          }),
+        ],
+      }),
+      new Paragraph({
+        spacing: { before: 0, after: 60 },
+        children: [
+          new TextRun({
+            text: displayTitle,
+            font: 'Arial',
+            size: 38,
+            bold: true,
+            color: '111827',
+          }),
+        ],
+      }),
+      new Paragraph({
+        spacing: { before: 0, after: 200 },
+        border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB', space: 10 } },
+        children: [
+          new TextRun({
+            text: `${sprint.duration || moves.length} Moves  |  Compiled ${dateLabel}`,
+            font: 'Arial',
+            size: 19,
+            color: '6B7280',
+          }),
+        ],
+      })
+    );
+  }
 
-                return `
-                  <div style="margin-bottom:10pt;border:1px solid #E5E7EB;border-radius:6pt;">
-                    <div style="background-color:#F6FAF8;padding:7pt 12pt;border-bottom:1px solid #E5E7EB;">
-                      <strong style="color:#0E7850;font-size:10.5pt;">Action Step ${step.stepNumber}</strong>
-                      ${
-                        step.versions.length === 1
-                          ? `<span style="float:right;color:#6B7280;font-size:9pt;">${escapeHtml(step.versions[0].inputTypeLabel)}</span>`
-                          : ''
-                      }
-                    </div>
-                    <div style="padding:8pt 12pt;">${versHtml}</div>
-                  </div>
-                `;
+  moves.forEach((rawMove, idx) => {
+    if (isFullCurriculum && idx > 0) {
+      children.push(new Paragraph({ children: [new PageBreak()] }));
+    }
+
+    const compiled = extractCompiledMoveData(sprint, rawMove);
+
+    children.push(
+      new Paragraph({
+        spacing: { before: 0, after: 60 },
+        border: { top: { style: BorderStyle.SINGLE, size: 24, color: '0E7850', space: 10 } },
+        children: [
+          new TextRun({
+            text: `MOVE ${compiled.moveNumber} CURRICULUM`,
+            font: 'Arial',
+            size: isFullCurriculum ? 34 : 38,
+            bold: true,
+            color: '0E7850',
+          }),
+        ],
+      }),
+      new Paragraph({
+        spacing: { before: 0, after: 180 },
+        border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB', space: 10 } },
+        children: [
+          new TextRun({
+            text: `Sprint: ${displayTitle}  •  Move ${compiled.moveNumber} of ${compiled.totalMoves}  •  ${dateLabel}`,
+            font: 'Arial',
+            size: 19,
+            color: '6B7280',
+          }),
+        ],
+      }),
+      new Paragraph({
+        keepNext: true,
+        spacing: { before: 120, after: 80 },
+        children: [
+          new TextRun({
+            text: "Move's Insight",
+            font: 'Arial',
+            size: 26,
+            bold: true,
+            color: '111827',
+          }),
+        ],
+      })
+    );
+
+    if (compiled.insightText) {
+      children.push(...renderCurriculumMarkdownToDocx(compiled.insightText, 20));
+    } else {
+      children.push(
+        new Paragraph({
+          spacing: { before: 40, after: 100 },
+          children: [
+            new TextRun({
+              text: 'No insight compiled for this move.',
+              font: 'Arial',
+              size: 20,
+              italics: true,
+              color: '9CA3AF',
+            }),
+          ],
+        })
+      );
+    }
+
+    children.push(
+      new Paragraph({
+        keepNext: true,
+        spacing: { before: 220, after: 100 },
+        children: [
+          new TextRun({
+            text: 'Action Steps',
+            font: 'Arial',
+            size: 26,
+            bold: true,
+            color: '111827',
+          }),
+        ],
+      })
+    );
+
+    if (compiled.actionSteps.length > 0) {
+      compiled.actionSteps.forEach((step) => {
+        const stepBodyChildren: Paragraph[] = [];
+        step.versions.forEach((ver, vIdx) => {
+          if (vIdx > 0) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 80 },
+                border: { bottom: { style: BorderStyle.DASHED, size: 4, color: 'E5E7EB', space: 4 } },
+                children: [],
               })
-              .join('')
-          : '<p style="color:#9CA3AF;font-style:italic;font-size:10pt;">No action steps compiled for this move.</p>';
+            );
+          }
+          if (step.versions.length > 1) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 60, after: 40 },
+                children: [
+                  new TextRun({
+                    text: `Context Version ${ver.versionIndex + 1} (${sanitizeXmlText(ver.inputTypeLabel)})`,
+                    font: 'Arial',
+                    size: 19,
+                    bold: true,
+                    color: '4F46E5',
+                  }),
+                ],
+              })
+            );
+          }
+          if (ver.prompt) {
+            stepBodyChildren.push(...renderCurriculumMarkdownToDocx(ver.prompt, 20));
+          }
+          if (ver.pollOptions.length > 0) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 30 },
+                children: [
+                  new TextRun({
+                    text: 'Poll Options:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: '4B5563',
+                  }),
+                ],
+              })
+            );
+            ver.pollOptions.forEach((opt, oIdx) => {
+              stepBodyChildren.push(
+                new Paragraph({
+                  indent: { left: 240 },
+                  spacing: { before: 20, after: 30 },
+                  children: [
+                    new TextRun({
+                      text: `${oIdx + 1}. ${sanitizeXmlText(opt)}`,
+                      font: 'Arial',
+                      size: 19,
+                      color: '374151',
+                    }),
+                  ],
+                })
+              );
+            });
+          }
+          if (ver.multiTextLabels.length > 0) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 30 },
+                children: [
+                  new TextRun({
+                    text: 'Input Fields:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: '4B5563',
+                  }),
+                ],
+              })
+            );
+            ver.multiTextLabels.forEach((lbl) => {
+              stepBodyChildren.push(
+                new Paragraph({
+                  indent: { left: 240 },
+                  spacing: { before: 20, after: 30 },
+                  children: [
+                    new TextRun({
+                      text: `•  ${sanitizeXmlText(lbl)}`,
+                      font: 'Arial',
+                      size: 19,
+                      color: '374151',
+                    }),
+                  ],
+                })
+              );
+            });
+          }
+          if (ver.fillTemplate) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 20 },
+                children: [
+                  new TextRun({
+                    text: 'Pre-filled Template:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: '0E7850',
+                  }),
+                ],
+              }),
+              ...renderCurriculumMarkdownToDocx(ver.fillTemplate, 19)
+            );
+          }
+          if (ver.hint) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 20 },
+                children: [
+                  new TextRun({
+                    text: 'Hint:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: 'B4640A',
+                  }),
+                ],
+              }),
+              ...renderCurriculumMarkdownToDocx(ver.hint, 19)
+            );
+          }
+          if (ver.coachNote) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 20 },
+                children: [
+                  new TextRun({
+                    text: 'Coach Note:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: '0E7850',
+                  }),
+                ],
+              }),
+              ...renderCurriculumMarkdownToDocx(ver.coachNote, 18)
+            );
+          }
+          if (ver.footnote) {
+            stepBodyChildren.push(
+              new Paragraph({
+                spacing: { before: 80, after: 20 },
+                children: [
+                  new TextRun({
+                    text: 'Footnote:',
+                    font: 'Arial',
+                    size: 18,
+                    bold: true,
+                    color: '4F46E5',
+                  }),
+                ],
+              }),
+              ...renderCurriculumMarkdownToDocx(ver.footnote, 18)
+            );
+          }
+        });
 
-      return `
-        ${isFullCurriculum && idx > 0 ? '<br clear="all" style="page-break-before:always" />' : ''}
-        <div style="border-top:4pt solid #0E7850;padding-top:10pt;margin-bottom:14pt;border-bottom:1px solid #E5E7EB;padding-bottom:8pt;">
-          <h1 style="margin:0 0 4pt 0;font-size:18pt;font-weight:700;color:#0E7850;">MOVE ${compiled.moveNumber} CURRICULUM</h1>
-          <p style="margin:0;font-size:9.5pt;color:#6B7280;">Sprint: ${escapeHtml(displayTitle)} &bull; Move ${compiled.moveNumber} of ${compiled.totalMoves} &bull; ${escapeHtml(dateLabel)}</p>
-        </div>
-
-        <h2 style="font-size:13pt;font-weight:700;color:#111827;margin:10pt 0 5pt 0;">Move's Insight</h2>
-        ${
-          compiled.insightText
-            ? renderMarkdownToHtml(compiled.insightText)
-            : '<p style="color:#9CA3AF;font-style:italic;font-size:10pt;">No insight compiled for this move.</p>'
+        if (stepBodyChildren.length === 0) {
+          stepBodyChildren.push(new Paragraph({ children: [] }));
         }
 
-        <h2 style="font-size:13pt;font-weight:700;color:#111827;margin:14pt 0 7pt 0;">Action Steps</h2>
-        ${stepsHtml}
+        const headerTextRuns: TextRun[] = [
+          new TextRun({
+            text: `Action Step ${step.stepNumber}`,
+            font: 'Arial',
+            size: 21,
+            bold: true,
+            color: '0E7850',
+          }),
+        ];
+        if (step.versions.length === 1) {
+          headerTextRuns.push(
+            new TextRun({
+              text: `   •   ${sanitizeXmlText(step.versions[0].inputTypeLabel)}`,
+              font: 'Arial',
+              size: 18,
+              color: '6B7280',
+            })
+          );
+        }
 
-        ${
-          compiled.progressNote
-            ? `<h2 style="font-size:12.5pt;font-weight:700;color:#111827;margin:14pt 0 5pt 0;">Move ${compiled.moveNumber} Progress Note</h2>${renderMarkdownToHtml(compiled.progressNote)}`
-            : ''
-        }
-        ${
-          compiled.bridgeNote
-            ? `<h2 style="font-size:12.5pt;font-weight:700;color:#7E22CE;margin:14pt 0 5pt 0;">Bridge Note (Move ${compiled.moveNumber} &rarr; Move ${compiled.moveNumber + 1})</h2>${renderMarkdownToHtml(compiled.bridgeNote)}`
-            : ''
-        }
-        ${
-          compiled.completionNote
-            ? `<h2 style="font-size:12.5pt;font-weight:700;color:#0E7850;margin:14pt 0 5pt 0;">Completion Note (End of Sprint)</h2>${renderMarkdownToHtml(compiled.completionNote)}`
-            : ''
-        }
-        ${
-          compiled.riseReportIntro || compiled.riseReportFramings.length > 0
-            ? `<h2 style="font-size:12.5pt;font-weight:700;color:#111827;margin:14pt 0 5pt 0;">Rise Report Framing</h2>${
-                compiled.riseReportIntro ? renderMarkdownToHtml(compiled.riseReportIntro) : ''
-              }${compiled.riseReportFramings
-                .map(
-                  (rf) =>
-                    `<p style="margin:3pt 0;font-size:10pt;color:#374151;"><strong>Step ${rf.stepNumber}:</strong> ${escapeHtml(rf.framing)}</p>`
-                )
-                .join('')}`
-            : ''
-        }
-        ${
-          compiled.submissionPrompt
-            ? `<h2 style="font-size:12.5pt;font-weight:700;color:#111827;margin:14pt 0 5pt 0;">Completion Proof Prompt</h2>${renderMarkdownToHtml(compiled.submissionPrompt)}`
-            : ''
-        }
-      `;
-    })
-    .join('');
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            columnWidths: [9746],
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              left: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              right: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+              insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'E5E7EB' },
+            },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F6FAF8' },
+                    margins: { top: 100, bottom: 100, left: 160, right: 160 },
+                    children: [new Paragraph({ children: headerTextRuns })],
+                  }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    margins: { top: 110, bottom: 110, left: 160, right: 160 },
+                    children: stepBodyChildren,
+                  }),
+                ],
+              }),
+            ],
+          }),
+          new Paragraph({ spacing: { before: 0, after: 100 }, children: [] })
+        );
+      });
+    } else {
+      children.push(
+        new Paragraph({
+          spacing: { before: 40, after: 120 },
+          children: [
+            new TextRun({
+              text: 'No action steps compiled for this move.',
+              font: 'Arial',
+              size: 20,
+              italics: true,
+              color: '9CA3AF',
+            }),
+          ],
+        })
+      );
+    }
 
-  const docHtml = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office"
-          xmlns:w="urn:schemas-microsoft-com:office:word"
-          xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="utf-8" />
-        <title>${escapeHtml(displayTitle)} - Curriculum</title>
-        <!--[if gte mso 9]>
-        <xml>
-          <w:WordDocument>
-            <w:View>Print</w:View>
-            <w:Zoom>100</w:Zoom>
-          </w:WordDocument>
-        </xml>
-        <![endif]-->
-      </head>
-      <body style="font-family:Arial,Helvetica,sans-serif;color:#111827;margin:36pt;">
-        ${sectionsHtml}
-      </body>
-    </html>
-  `;
+    if (compiled.progressNote) {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: `Move ${compiled.moveNumber} Progress Note`,
+              font: 'Arial',
+              size: 25,
+              bold: true,
+              color: '111827',
+            }),
+          ],
+        }),
+        ...renderProgressRichBlocksToDocx(compiled.progressNote, 20)
+      );
+    }
 
-  const blob = new Blob(['\ufeff', docHtml], {
-    type: 'application/msword;charset=utf-8',
+    if (compiled.bridgeNote) {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: `Bridge Note (Move ${compiled.moveNumber} → Move ${compiled.moveNumber + 1})`,
+              font: 'Arial',
+              size: 25,
+              bold: true,
+              color: '7E22CE',
+            }),
+          ],
+        }),
+        ...renderCurriculumMarkdownToDocx(compiled.bridgeNote, 20)
+      );
+    }
+
+    if (compiled.completionNote) {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: 'Completion Note (End of Sprint)',
+              font: 'Arial',
+              size: 25,
+              bold: true,
+              color: '0E7850',
+            }),
+          ],
+        }),
+        ...renderCurriculumMarkdownToDocx(compiled.completionNote, 20)
+      );
+    }
+
+    if (compiled.riseReportIntro || compiled.riseReportFramings.length > 0) {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: 'Rise Report Framing',
+              font: 'Arial',
+              size: 25,
+              bold: true,
+              color: '111827',
+            }),
+          ],
+        })
+      );
+      if (compiled.riseReportIntro) {
+        children.push(...renderCurriculumMarkdownToDocx(compiled.riseReportIntro, 19));
+      }
+      compiled.riseReportFramings.forEach((rf) => {
+        children.push(
+          new Paragraph({
+            spacing: { before: 40, after: 60 },
+            children: [
+              new TextRun({
+                text: `Step ${rf.stepNumber}: `,
+                font: 'Arial',
+                size: 20,
+                bold: true,
+                color: '111827',
+              }),
+              new TextRun({
+                text: sanitizeXmlText(rf.framing),
+                font: 'Arial',
+                size: 20,
+                color: '374151',
+              }),
+            ],
+          })
+        );
+      });
+    }
+
+    if (compiled.submissionPrompt) {
+      children.push(
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: 'Completion Proof Prompt',
+              font: 'Arial',
+              size: 25,
+              bold: true,
+              color: '111827',
+            }),
+          ],
+        }),
+        ...renderCurriculumMarkdownToDocx(compiled.submissionPrompt, 20)
+      );
+    }
   });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  const footerContext = isFullCurriculum
+    ? `Full Curriculum (${sprint.duration || moves.length} Moves)`
+    : `Move ${moves[0]?.day || 1} of ${sprint.duration || 1}`;
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: { top: 1080, right: 1080, bottom: 1080, left: 1080 },
+          },
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.LEFT,
+                children: [
+                  new TextRun({
+                    text: `${displayTitle} - ${footerContext}`,
+                    font: 'Arial',
+                    size: 16,
+                    color: '9CA3AF',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        children,
+      },
+    ],
+  });
+
+  await triggerDocxDownload(doc, filename);
 };
 
 export const generateMovePDF = (sprint: Sprint, moveContent: DailyContent) => {
@@ -910,10 +2033,10 @@ export const generateMovePDF = (sprint: Sprint, moveContent: DailyContent) => {
   renderMovesToPDF(sprint, [moveContent], filename, false);
 };
 
-export const generateMoveDOC = (sprint: Sprint, moveContent: DailyContent) => {
+export const generateMoveDOC = async (sprint: Sprint, moveContent: DailyContent) => {
   const moveNum = Number(moveContent?.day || 1);
-  const filename = `${buildSprintSlug(sprint.title)}_move_${moveNum}.doc`;
-  renderMovesToDOC(sprint, [moveContent], filename, false);
+  const filename = `${buildSprintSlug(sprint.title)}_move_${moveNum}.docx`;
+  await renderMovesToDOC(sprint, [moveContent], filename, false);
 };
 
 export const generateSprintCurriculumPDF = (sprint: Sprint, orderedMoves: DailyContent[]) => {
@@ -921,9 +2044,9 @@ export const generateSprintCurriculumPDF = (sprint: Sprint, orderedMoves: DailyC
   renderMovesToPDF(sprint, orderedMoves, filename, true);
 };
 
-export const generateSprintCurriculumDOC = (sprint: Sprint, orderedMoves: DailyContent[]) => {
-  const filename = `${buildSprintSlug(sprint.title)}_full_curriculum.doc`;
-  renderMovesToDOC(sprint, orderedMoves, filename, true);
+export const generateSprintCurriculumDOC = async (sprint: Sprint, orderedMoves: DailyContent[]) => {
+  const filename = `${buildSprintSlug(sprint.title)}_full_curriculum.docx`;
+  await renderMovesToDOC(sprint, orderedMoves, filename, true);
 };
 
 /**
@@ -948,16 +2071,6 @@ export interface ProgressReportExportOptions {
   sections?: ProgressReportSection[];
 }
 
-const sanitizeForPdf = (input: string): string =>
-  input
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\u2026/g, '...')
-    .replace(/\u00A0/g, ' ')
-    .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '')
-    .trimEnd();
-
 const buildReportFilenameBase = (sprintTitle: string): string => {
   const cleaned = (sprintTitle || 'sprint')
     .trim()
@@ -966,14 +2079,6 @@ const buildReportFilenameBase = (sprintTitle: string): string => {
     .toLowerCase();
   return `${cleaned || 'sprint'}_progress_report`;
 };
-
-const escapeHtml = (str: string): string =>
-  str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
 export const generateProgressReportPDF = (options: ProgressReportExportOptions) => {
   const { sprintTitle, day, totalDays, noteText, headerLines = [], sections = [] } = options;
@@ -1050,80 +2155,61 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
   y += 9;
 
   if (sections.length > 0) {
-    const cleanHeaderLines = headerLines.map((l) => sanitizeForPdf(l)).filter(Boolean);
-    if (cleanHeaderLines.length > 0) {
-      checkPageBreak(10);
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(13);
-      doc.setTextColor(17, 24, 39);
-      for (const hLine of cleanHeaderLines) {
-        const wrapped = doc.splitTextToSize(hLine, contentWidth);
-        for (const w of wrapped) {
-          checkPageBreak(6);
-          doc.text(w, margin, y);
-          y += 6;
-        }
-      }
-      y += 4;
+    const cleanHeaderText = headerLines.map((l) => l.trim()).filter(Boolean).join('\n');
+    if (cleanHeaderText) {
+      renderProgressRichBlocksToPDF(doc, cleanHeaderText, {
+        margin,
+        pageWidth,
+        leftIndent: 0,
+        getY: () => y,
+        setY: (nextY) => {
+          y = nextY;
+        },
+        checkPageBreak,
+        baseFontSize: 12,
+      });
+      y += 3;
     }
 
     sections.forEach((section) => {
-      checkPageBreak(16);
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(10.5);
+      const numLabel = `${sanitizeForPdf(section.number)}.`;
+      const numWidth = doc.getTextWidth(numLabel) + 3;
+      const secTitle = sanitizeForPdf(section.title);
+      const wrappedTitleLines = doc.splitTextToSize(secTitle, Math.max(30, contentWidth - 6 - numWidth));
+      const barHeight = Math.max(8.5, wrappedTitleLines.length * 4.8 + 3.6);
 
-      // Section header bar
+      checkPageBreak(barHeight + 10);
+
+      // Section header bar (expands cleanly for multi-line titles)
       doc.setFillColor(246, 250, 248);
       doc.setDrawColor(224, 236, 230);
-      doc.roundedRect(margin, y - 4.5, contentWidth, 8.5, 1.5, 1.5, 'FD');
+      doc.roundedRect(margin, y - 4.5, contentWidth, barHeight, 1.5, 1.5, 'FD');
 
       doc.setFont('Helvetica', 'bold');
       doc.setFontSize(10.5);
       doc.setTextColor(14, 120, 80);
-      const numLabel = `${section.number}.`;
-      doc.text(numLabel, margin + 3, y + 1);
+      doc.text(numLabel, margin + 3, y + 0.8);
 
-      const numWidth = doc.getTextWidth(numLabel) + 3;
       doc.setTextColor(17, 24, 39);
-      const secTitle = sanitizeForPdf(section.title);
-      doc.text(secTitle, margin + 3 + numWidth, y + 1);
-      y += 9;
+      wrappedTitleLines.forEach((tLine: string, tIdx: number) => {
+        doc.text(tLine, margin + 3 + numWidth, y + 0.8 + tIdx * 4.8);
+      });
+      y += barHeight + 1.5;
 
-      if (section.bodyLines.length > 0) {
-        doc.setFont('Helvetica', 'normal');
-        doc.setFontSize(10);
-        doc.setTextColor(55, 65, 81);
-
-        section.bodyLines.forEach((rawLine) => {
-          const trimmed = rawLine.trim();
-          if (!trimmed) {
-            y += 2.5;
-            return;
-          }
-
-          const isBullet = /^[•\-*]\s+/.test(trimmed);
-          const cleanBody = sanitizeForPdf(isBullet ? trimmed.replace(/^[•\-*]\s+/, '') : trimmed);
-          if (!cleanBody) return;
-
-          if (isBullet) {
-            const wrapped = doc.splitTextToSize(cleanBody, contentWidth - 10);
-            wrapped.forEach((line: string, lineIdx: number) => {
-              checkPageBreak(5.2);
-              if (lineIdx === 0) {
-                doc.setFillColor(14, 120, 80);
-                doc.circle(margin + 5, y - 1.1, 0.8, 'F');
-              }
-              doc.text(line, margin + 9, y);
-              y += 5;
-            });
-            y += 1;
-          } else {
-            const wrapped = doc.splitTextToSize(cleanBody, contentWidth - 4);
-            for (const line of wrapped) {
-              checkPageBreak(5.2);
-              doc.text(line, margin + 2, y);
-              y += 5;
-            }
-            y += 1.5;
-          }
+      const bodyText = section.bodyLines.join('\n');
+      if (bodyText.trim()) {
+        renderProgressRichBlocksToPDF(doc, bodyText, {
+          margin,
+          pageWidth,
+          leftIndent: 2,
+          getY: () => y,
+          setY: (nextY) => {
+            y = nextY;
+          },
+          checkPageBreak,
+          baseFontSize: 10,
         });
       } else {
         checkPageBreak(6);
@@ -1134,77 +2220,30 @@ export const generateProgressReportPDF = (options: ProgressReportExportOptions) 
         y += 5.5;
       }
 
-      y += 5;
+      y += 4.5;
     });
   } else {
-    const stepHeadingRegex = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
-    const paragraphs = noteText.split(/\r?\n/);
-    for (const para of paragraphs) {
-      const trimmed = para.trim();
-      if (!trimmed) {
-        y += 3.5;
-        continue;
-      }
-
-      const stepHeadingMatch = trimmed.match(stepHeadingRegex);
-      if (stepHeadingMatch) {
-        y += 2;
-        doc.setFont('Helvetica', 'bold');
-        doc.setFontSize(11.5);
-        doc.setTextColor(17, 24, 39);
-        const cleanHeading = sanitizeForPdf(stepHeadingMatch[1].trim());
-        const wrapped = doc.splitTextToSize(cleanHeading, contentWidth);
-        for (const line of wrapped) {
-          checkPageBreak(6);
-          doc.text(line, margin, y);
-          y += 5.5;
-        }
-        y += 1.5;
-        continue;
-      }
-
-      if (/^`[^`]+`$/.test(trimmed)) {
-        const inner = sanitizeForPdf(trimmed.slice(1, -1).trim());
-        doc.setFont('Courier', 'normal');
-        doc.setFontSize(10);
-        const wrapped = doc.splitTextToSize(inner || ' ', contentWidth - 8);
-        const boxHeight = wrapped.length * 5 + 3.5;
-        checkPageBreak(boxHeight + 3);
-        const maxLineWidth = wrapped.reduce(
-          (maxW: number, l: string) => Math.max(maxW, doc.getTextWidth(l)),
-          0
-        );
-        const pillWidth = Math.min(contentWidth, maxLineWidth + 7);
-        doc.setFillColor(242, 243, 245);
-        doc.roundedRect(margin, y - 3.8, pillWidth, boxHeight, 1.5, 1.5, 'F');
-        doc.setTextColor(17, 24, 39);
-        for (const line of wrapped) {
-          doc.text(line, margin + 3.5, y);
-          y += 5;
-        }
-        y += 3.5;
-        continue;
-      }
-
-      doc.setFont('Helvetica', 'normal');
-      doc.setFontSize(10.5);
-      doc.setTextColor(55, 65, 81);
-      const cleanPara = sanitizeForPdf(trimmed.replace(/`([^`]+)`/g, '$1'));
-      const wrapped = doc.splitTextToSize(cleanPara, contentWidth);
-      for (const line of wrapped) {
-        checkPageBreak(5.5);
-        doc.text(line, margin, y);
-        y += 5.5;
-      }
-    }
+    renderProgressRichBlocksToPDF(doc, noteText, {
+      margin,
+      pageWidth,
+      leftIndent: 0,
+      getY: () => y,
+      setY: (nextY) => {
+        y = nextY;
+      },
+      checkPageBreak,
+      baseFontSize: 10.5,
+    });
   }
 
   doc.save(`${buildReportFilenameBase(sprintTitle)}.pdf`);
 };
 
-export const generateProgressReportDOC = (options: ProgressReportExportOptions) => {
+export const generateProgressReportDOC = async (
+  options: ProgressReportExportOptions
+): Promise<void> => {
   const { sprintTitle, day, totalDays, noteText, headerLines = [], sections = [] } = options;
-  const displayTitle = sprintTitle || 'Sprint';
+  const displayTitle = sanitizeXmlText(sprintTitle || 'Sprint') || 'Sprint';
   const dateLabel = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'short',
@@ -1212,125 +2251,165 @@ export const generateProgressReportDOC = (options: ProgressReportExportOptions) 
   });
   const moveText = totalDays ? `Move ${day} of ${totalDays}` : `Move ${day}`;
 
-  let bodyHtml = '';
+  const children: (Paragraph | Table)[] = [
+    new Paragraph({
+      spacing: { before: 0, after: 60 },
+      border: {
+        top: { style: BorderStyle.SINGLE, size: 24, color: '0E7850', space: 10 },
+      },
+      children: [
+        new TextRun({
+          text: 'PROGRESS REPORT',
+          font: 'Arial',
+          size: 18,
+          bold: true,
+          color: '0E7850',
+        }),
+      ],
+    }),
+    new Paragraph({
+      spacing: { before: 0, after: 60 },
+      children: [
+        new TextRun({
+          text: displayTitle,
+          font: 'Arial',
+          size: 38,
+          bold: true,
+          color: '111827',
+        }),
+      ],
+    }),
+    new Paragraph({
+      spacing: { before: 0, after: 220 },
+      border: {
+        bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB', space: 10 },
+      },
+      children: [
+        new TextRun({
+          text: `${moveText}  •  ${dateLabel}`,
+          font: 'Arial',
+          size: 19,
+          color: '6B7280',
+        }),
+      ],
+    }),
+  ];
 
   if (sections.length > 0) {
-    const cleanHeaderLines = headerLines.map((l) => l.trim()).filter(Boolean);
-    if (cleanHeaderLines.length > 0) {
-      bodyHtml += `<h2 style="font-size:15pt;font-weight:700;color:#111827;margin:14pt 0 10pt 0;">${cleanHeaderLines
-        .map(escapeHtml)
-        .join('<br/>')}</h2>`;
+    const cleanHeaderText = headerLines.map((l) => l.trim()).filter(Boolean).join('\n');
+    if (cleanHeaderText) {
+      children.push(...renderProgressRichBlocksToDocx(cleanHeaderText, 24));
     }
 
     sections.forEach((section) => {
-      let sectionBodyHtml = '';
-      if (section.bodyLines.length > 0) {
-        let listOpen = false;
-        section.bodyLines.forEach((rawLine) => {
-          const trimmed = rawLine.trim();
-          if (!trimmed) {
-            if (listOpen) {
-              sectionBodyHtml += '</ul>';
-              listOpen = false;
-            }
-            sectionBodyHtml += '<p style="margin:4pt 0;"></p>';
-            return;
-          }
-          const isBullet = /^[•\-*]\s+/.test(trimmed);
-          if (isBullet) {
-            if (!listOpen) {
-              sectionBodyHtml += '<ul style="margin:4pt 0 8pt 18pt;padding:0;color:#374151;font-size:10.5pt;line-height:1.5;">';
-              listOpen = true;
-            }
-            const cleanText = trimmed.replace(/^[•\-*]\s+/, '');
-            sectionBodyHtml += `<li style="margin-bottom:3pt;">${escapeHtml(cleanText)}</li>`;
-          } else {
-            if (listOpen) {
-              sectionBodyHtml += '</ul>';
-              listOpen = false;
-            }
-            sectionBodyHtml += `<p style="margin:4pt 0;color:#374151;font-size:10.5pt;line-height:1.5;">${escapeHtml(trimmed)}</p>`;
-          }
-        });
-        if (listOpen) {
-          sectionBodyHtml += '</ul>';
-        }
-      } else {
-        sectionBodyHtml = '<p style="margin:4pt 0;color:#9CA3AF;font-style:italic;font-size:10pt;">No items recorded</p>';
-      }
+      const bodyText = section.bodyLines.join('\n');
+      const bodyChildren = bodyText.trim()
+        ? renderProgressRichBlocksToDocx(bodyText, 20)
+        : [
+            new Paragraph({
+              spacing: { before: 40, after: 40 },
+              children: [
+                new TextRun({
+                  text: 'No items recorded',
+                  font: 'Arial',
+                  size: 20,
+                  italics: true,
+                  color: '9CA3AF',
+                }),
+              ],
+            }),
+          ];
 
-      bodyHtml += `
-        <div style="margin-bottom:12pt;border:1px solid #E5E7EB;border-radius:6pt;overflow:hidden;">
-          <div style="background-color:#F6FAF8;padding:8pt 12pt;border-bottom:1px solid #E5E7EB;">
-            <span style="color:#0E7850;font-weight:700;font-size:11pt;margin-right:6pt;">${escapeHtml(section.number)}.</span>
-            <span style="color:#111827;font-weight:700;font-size:11pt;">${escapeHtml(section.title)}</span>
-          </div>
-          <div style="padding:8pt 12pt;">
-            ${sectionBodyHtml}
-          </div>
-        </div>
-      `;
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          columnWidths: [9746],
+          borders: {
+            top: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+            bottom: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+            left: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+            right: { style: BorderStyle.SINGLE, size: 6, color: 'E5E7EB' },
+            insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'E5E7EB' },
+          },
+          rows: [
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 100, type: WidthType.PERCENTAGE },
+                  shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F6FAF8' },
+                  margins: { top: 110, bottom: 110, left: 170, right: 170 },
+                  children: [
+                    new Paragraph({
+                      children: [
+                        new TextRun({
+                          text: `${sanitizeXmlText(section.number)}.  `,
+                          font: 'Arial',
+                          size: 22,
+                          bold: true,
+                          color: '0E7850',
+                        }),
+                        new TextRun({
+                          text: sanitizeXmlText(section.title),
+                          font: 'Arial',
+                          size: 22,
+                          bold: true,
+                          color: '111827',
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 100, type: WidthType.PERCENTAGE },
+                  margins: { top: 110, bottom: 110, left: 170, right: 170 },
+                  children: bodyChildren,
+                }),
+              ],
+            }),
+          ],
+        }),
+        new Paragraph({ spacing: { before: 0, after: 110 }, children: [] })
+      );
     });
   } else {
-    const stepHeadingRegex = /^(?:#{1,4}\s*)?(?:\*{1,2})?(Step\s+\d+\s*:\s*.+?)(?:\*{1,2})?\s*$/i;
-    const formatDocInline = (str: string) =>
-      escapeHtml(str)
-        .replace(/`([^`]+)`/g, '<code style="background-color:#F2F3F5;color:#111827;font-family:Consolas,monospace;font-size:10pt;padding:2pt 6pt;border-radius:4pt;">$1</code>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-
-    const paragraphs = noteText.split(/\r?\n/).map((line) => {
-      const trimmed = line.trim();
-      if (!trimmed) return '<p style="margin:4pt 0;"></p>';
-      const stepMatch = trimmed.match(stepHeadingRegex);
-      if (stepMatch) {
-        return `<h3 style="margin:14pt 0 5pt 0;font-size:12pt;font-weight:700;color:#111827;">${escapeHtml(stepMatch[1].trim())}</h3>`;
-      }
-      if (/^`[^`]+`$/.test(trimmed)) {
-        const inner = trimmed.slice(1, -1).trim();
-        return `<p style="margin:0 0 8pt 0;"><code style="display:inline-block;background-color:#F2F3F5;color:#111827;font-family:Consolas,monospace;font-size:10pt;padding:3pt 8pt;border-radius:4pt;">${escapeHtml(inner)}</code></p>`;
-      }
-      return `<p style="margin:5pt 0;color:#374151;font-size:11pt;line-height:1.55;">${formatDocInline(trimmed)}</p>`;
-    });
-    bodyHtml = paragraphs.join('');
+    children.push(...renderProgressRichBlocksToDocx(noteText, 21));
   }
 
-  const docHtml = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office"
-          xmlns:w="urn:schemas-microsoft-com:office:word"
-          xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="utf-8" />
-        <title>${escapeHtml(displayTitle)} - Progress report</title>
-        <!--[if gte mso 9]>
-        <xml>
-          <w:WordDocument>
-            <w:View>Print</w:View>
-            <w:Zoom>100</w:Zoom>
-          </w:WordDocument>
-        </xml>
-        <![endif]-->
-      </head>
-      <body style="font-family:Arial,Helvetica,sans-serif;color:#111827;margin:36pt;">
-        <div style="border-top:4pt solid #0E7850;padding-top:12pt;margin-bottom:14pt;border-bottom:1px solid #E5E7EB;padding-bottom:10pt;">
-          <p style="margin:0 0 4pt 0;font-size:9pt;font-weight:700;letter-spacing:1.2pt;color:#0E7850;text-transform:uppercase;">Progress Report</p>
-          <h1 style="margin:0 0 4pt 0;font-size:19pt;font-weight:700;color:#111827;">${escapeHtml(displayTitle)}</h1>
-          <p style="margin:0;font-size:9.5pt;color:#6B7280;">${escapeHtml(moveText)} &bull; ${escapeHtml(dateLabel)}</p>
-        </div>
-        ${bodyHtml}
-      </body>
-    </html>
-  `;
-
-  const blob = new Blob(['\ufeff', docHtml], {
-    type: 'application/msword;charset=utf-8',
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: { top: 1080, right: 1080, bottom: 1080, left: 1080 },
+          },
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.LEFT,
+                children: [
+                  new TextRun({
+                    text: `${displayTitle} - Progress report`,
+                    font: 'Arial',
+                    size: 16,
+                    color: '9CA3AF',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        children,
+      },
+    ],
   });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${buildReportFilenameBase(displayTitle)}.doc`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  await triggerDocxDownload(doc, `${buildReportFilenameBase(sprintTitle)}.docx`);
 };
+
 

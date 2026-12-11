@@ -267,6 +267,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 }) => {
   const [openIndices, setOpenIndices] = useState<Set<number>>(() => new Set([0]));
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState<'doc' | 'pdf' | null>(null);
 
   const parsed = useMemo(() => parseProgressNoteSections(noteText || ''), [noteText]);
   const hasAccordion = parsed.sections.length > 0;
@@ -280,13 +281,16 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
     if (isOpen) {
       setOpenIndices(new Set([0]));
       setIsDownloadModalOpen(false);
+      setDownloadingFormat(null);
     }
   }, [isOpen, noteText]);
 
   if (!isOpen || !noteText || !noteText.trim()) return null;
 
-  const handleDownloadFormat = (format: 'doc' | 'pdf') => {
+  const handleDownloadFormat = async (format: 'doc' | 'pdf') => {
+    if (downloadingFormat) return;
     triggerHaptic(hapticPatterns.light);
+    setDownloadingFormat(format);
     const payload = {
       sprintTitle: sprintTitle?.trim() || 'Sprint',
       day,
@@ -295,12 +299,16 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
       headerLines: parsed.headerLines,
       sections: parsed.sections,
     };
-    if (format === 'pdf') {
-      generateProgressReportPDF(payload);
-    } else {
-      generateProgressReportDOC(payload);
+    try {
+      if (format === 'pdf') {
+        generateProgressReportPDF(payload);
+      } else {
+        await generateProgressReportDOC(payload);
+      }
+      setIsDownloadModalOpen(false);
+    } finally {
+      setDownloadingFormat(null);
     }
-    setIsDownloadModalOpen(false);
   };
 
   const toggleIndex = (idx: number) => {
@@ -453,7 +461,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 
       {/* Continue CTA Footer */}
       <footer className="relative z-10 w-full max-w-md mx-auto py-2">
-        {isLastMove && (
+        {(isLastMove || isCoachPreview) && (
           <motion.div
             initial={{ y: 12, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -539,30 +547,32 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                  disabled={downloadingFormat !== null}
                   onClick={() => handleDownloadFormat('doc')}
-                  className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-3 rounded-2xl border border-gray-200 hover:border-[#0E7850]/50 hover:bg-[#0E7850]/5 transition-all active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-3 rounded-2xl border border-gray-200 hover:border-[#0E7850]/50 hover:bg-[#0E7850]/5 transition-all active:scale-95 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
                   <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                     <FileText className="w-4 h-4" />
                   </div>
                   <span className="text-xs font-bold text-gray-900 uppercase tracking-wide">
-                    DOC
+                    {downloadingFormat === 'doc' ? 'Saving...' : 'DOC'}
                   </span>
                   <span className="text-[10px] font-light text-gray-500">
-                    Word (.doc)
+                    Word (.docx)
                   </span>
                 </button>
 
                 <button
                   type="button"
+                  disabled={downloadingFormat !== null}
                   onClick={() => handleDownloadFormat('pdf')}
-                  className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-3 rounded-2xl border border-gray-200 hover:border-[#0E7850]/50 hover:bg-[#0E7850]/5 transition-all active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-3 rounded-2xl border border-gray-200 hover:border-[#0E7850]/50 hover:bg-[#0E7850]/5 transition-all active:scale-95 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[#0E7850]/10 text-[#0E7850] flex items-center justify-center">
                     <FileText className="w-4 h-4" />
                   </div>
                   <span className="text-xs font-bold text-gray-900 uppercase tracking-wide">
-                    PDF
+                    {downloadingFormat === 'pdf' ? 'Saving...' : 'PDF'}
                   </span>
                   <span className="text-[10px] font-light text-gray-500">
                     Document (.pdf)
