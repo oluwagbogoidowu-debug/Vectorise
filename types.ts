@@ -230,6 +230,7 @@ export interface ParticipantSprint {
   paymentUnlocked?: boolean;
   coins_paid?: number;
   selectedTier?: 'standard' | 'complete';
+  progressReportDownloadUnlocked?: boolean;
   deferredPrompts?: {
     referral?: {
       status: 'skipped' | 'completed';

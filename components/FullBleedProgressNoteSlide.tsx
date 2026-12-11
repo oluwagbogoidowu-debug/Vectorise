@@ -1,9 +1,19 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
-import { ArrowRight, ChevronDown, Download, FileText, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Coins, Download, FileText, Sparkles, X } from 'lucide-react';
+import { toast } from 'sonner';
+import { doc, updateDoc } from 'firebase/firestore';
+import { db } from '../services/firebase';
+import { useAuth } from '../contexts/AuthContext';
+import { userService } from '../services/userService';
+import { Participant, ParticipantSprint, Sprint } from '../types';
 import { triggerHaptic, hapticPatterns } from '../utils/haptics';
 import { generateProgressReportDOC, generateProgressReportPDF } from '../utils/pdfGenerator';
+import { ClaimCoinQuickDrawer } from './ClaimCoinQuickDrawer';
+
+const PROGRESS_REPORT_DOWNLOAD_COIN_COST = 25;
 
 interface FullBleedProgressNoteSlideProps {
   isOpen: boolean;
@@ -16,6 +26,10 @@ interface FullBleedProgressNoteSlideProps {
   onContinue: () => void;
   isCoachPreview?: boolean;
   onExitPreview?: () => void;
+  sprint?: Partial<Sprint> | null;
+  enrollment?: Partial<ParticipantSprint> | null;
+  selectedTier?: 'standard' | 'complete' | null;
+  onDownloadUnlocked?: () => void;
 }
 
 interface ParsedAccordionSection {
@@ -259,14 +273,25 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
   isOpen,
   day,
   totalDays,
+  sprintId,
+  enrollmentId,
   sprintTitle,
   noteText,
   onContinue,
   isCoachPreview,
   onExitPreview,
+  sprint = null,
+  enrollment = null,
+  selectedTier = null,
+  onDownloadUnlocked,
 }) => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [openIndices, setOpenIndices] = useState<Set<number>>(() => new Set([0]));
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
+  const [isCoinGateModalOpen, setIsCoinGateModalOpen] = useState(false);
+  const [isUnlockingDownload, setIsUnlockingDownload] = useState(false);
+  const [progressDownloadUnlockedLocal, setProgressDownloadUnlockedLocal] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<'doc' | 'pdf' | null>(null);
 
   const parsed = useMemo(() => parseProgressNoteSections(noteText || ''), [noteText]);
@@ -275,17 +300,89 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
     () => !hasAccordion && isStructuredProgressReport(noteText || ''),
     [hasAccordion, noteText]
   );
-  const isLastMove = typeof totalDays === 'number' && totalDays > 0 && day >= totalDays;
+
+  // Download starts showing on Move 3, 4, 5+ (Move 1 and Move 2 show report only without download button)
+  const canShowDownloadButton = day >= 3;
+
+  const effectiveTier = selectedTier || enrollment?.selectedTier || null;
+  const isFreeSprint = sprint?.pricingType === 'free';
+  const hasCompleteDownloadAccess = Boolean(
+    isCoachPreview ||
+    progressDownloadUnlockedLocal ||
+    enrollment?.progressReportDownloadUnlocked ||
+    effectiveTier === 'complete' ||
+    (isFreeSprint && effectiveTier !== 'standard')
+  );
+
+  const userBalance = (user as Participant)?.walletBalance ?? 0;
+  const resolvedSprintId = sprintId || sprint?.id || enrollment?.sprint_id || '';
+  const resolvedEnrollmentId =
+    enrollmentId ||
+    enrollment?.id ||
+    (user?.id && resolvedSprintId ? `enrollment_${user.id}_${resolvedSprintId}` : '');
 
   useEffect(() => {
     if (isOpen) {
       setOpenIndices(new Set([0]));
       setIsDownloadModalOpen(false);
+      setIsCoinGateModalOpen(false);
+      setIsUnlockingDownload(false);
       setDownloadingFormat(null);
     }
   }, [isOpen, noteText]);
 
   if (!isOpen || !noteText || !noteText.trim()) return null;
+
+  const handleOpenDownloadAction = () => {
+    triggerHaptic(hapticPatterns.light);
+    if (hasCompleteDownloadAccess) {
+      setIsDownloadModalOpen(true);
+    } else {
+      setIsCoinGateModalOpen(true);
+    }
+  };
+
+  const handlePayCoinsForDownload = async () => {
+    if (isUnlockingDownload) return;
+    if (!user?.id) {
+      toast.error('Please sign in to unlock downloads with 25 Coins.');
+      return;
+    }
+    if (userBalance < PROGRESS_REPORT_DOWNLOAD_COIN_COST) {
+      toast.error(`You need ${PROGRESS_REPORT_DOWNLOAD_COIN_COST - userBalance} more Coins to unlock download.`);
+      return;
+    }
+
+    setIsUnlockingDownload(true);
+    try {
+      await userService.processWalletTransaction(user.id, {
+        amount: -PROGRESS_REPORT_DOWNLOAD_COIN_COST,
+        type: 'purchase',
+        description: `Progress Report Download - ${sprintTitle || 'Sprint'}`,
+        auditId: resolvedSprintId || resolvedEnrollmentId || 'progress_report_download',
+      });
+
+      if (resolvedEnrollmentId) {
+        const enrollmentRef = doc(db, 'users', user.id, 'enrollments', resolvedEnrollmentId);
+        await updateDoc(enrollmentRef, {
+          progressReportDownloadUnlocked: true,
+          last_activity_at: new Date().toISOString(),
+        }).catch(() => {});
+      }
+
+      setProgressDownloadUnlockedLocal(true);
+      onDownloadUnlocked?.();
+      triggerHaptic(hapticPatterns.success);
+      toast.success('Progress report download unlocked!');
+      setIsCoinGateModalOpen(false);
+      setIsDownloadModalOpen(true);
+    } catch (error) {
+      console.error('[FullBleedProgressNoteSlide] Failed to spend coins for download:', error);
+      toast.error('Could not complete coin unlock. Please try again.');
+    } finally {
+      setIsUnlockingDownload(false);
+    }
+  };
 
   const handleDownloadFormat = async (format: 'doc' | 'pdf') => {
     if (downloadingFormat) return;
@@ -461,7 +558,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
 
       {/* Continue CTA Footer */}
       <footer className="relative z-10 w-full max-w-md mx-auto py-2">
-        {(isLastMove || isCoachPreview) && (
+        {canShowDownloadButton && (
           <motion.div
             initial={{ y: 12, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -470,10 +567,7 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
           >
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic(hapticPatterns.light);
-                setIsDownloadModalOpen(true);
-              }}
+              onClick={handleOpenDownloadAction}
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-200/90 shadow-2xs transition-all active:scale-95 cursor-pointer max-w-[230px]"
               aria-label={`Download ${sprintTitle || 'Sprint'} Progress report`}
             >
@@ -505,6 +599,103 @@ export const FullBleedProgressNoteSlide: React.FC<FullBleedProgressNoteSlideProp
           <ArrowRight className="w-4 h-4 text-white" />
         </motion.button>
       </footer>
+
+      {/* 25-Coin Download Prompt Modal for Standard Access */}
+      <AnimatePresence>
+        {isCoinGateModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-[140] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
+            onClick={() => !isUnlockingDownload && setIsCoinGateModalOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 8 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 6 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-xs bg-white rounded-3xl border border-gray-100 shadow-2xl p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
+                    <Coins className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-gray-900 truncate">
+                      Unlock Report Download
+                    </h3>
+                    <p className="text-[11px] font-light text-gray-500 truncate">
+                      {sprintTitle || 'Sprint'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isUnlockingDownload}
+                  onClick={() => setIsCoinGateModalOpen(false)}
+                  className="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                  aria-label="Close download unlock modal"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Free progress report downloads are included with <span className="font-bold text-gray-900">Complete Access</span>. Unlock PDF &amp; Word download on Standard Access for <span className="font-bold text-[#0E7850]">{PROGRESS_REPORT_DOWNLOAD_COIN_COST} Coins</span>.
+              </p>
+
+              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-gray-50 border border-gray-100 text-xs">
+                <span className="text-gray-500 font-medium">Download Unlock</span>
+                <span className="font-black text-gray-900 flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5 text-amber-500" />
+                  {PROGRESS_REPORT_DOWNLOAD_COIN_COST} Coins
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-emerald-50/50 border border-emerald-100 text-[11px]">
+                <span className="text-gray-600 font-medium">Your Balance</span>
+                <span className={`font-black tabular-nums ${userBalance >= PROGRESS_REPORT_DOWNLOAD_COIN_COST ? 'text-[#0E7850]' : 'text-amber-700'}`}>
+                  {userBalance} Coins
+                </span>
+              </div>
+
+              {userBalance >= PROGRESS_REPORT_DOWNLOAD_COIN_COST ? (
+                <button
+                  type="button"
+                  disabled={isUnlockingDownload}
+                  onClick={handlePayCoinsForDownload}
+                  className="w-full py-3.5 bg-[#0E7850] hover:bg-[#0b6140] text-white rounded-2xl font-black uppercase tracking-[0.12em] text-[11px] transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                >
+                  <Coins className="w-3.5 h-3.5" />
+                  <span>{isUnlockingDownload ? 'Unlocking...' : `Pay ${PROGRESS_REPORT_DOWNLOAD_COIN_COST} Coins to Download`}</span>
+                </button>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] text-amber-700 font-semibold text-center">
+                    You need {PROGRESS_REPORT_DOWNLOAD_COIN_COST - userBalance} more Coins to download.
+                  </p>
+                  <ClaimCoinQuickDrawer isCoinSprint={true} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCoinGateModalOpen(false);
+                      navigate('/buy-coins');
+                    }}
+                    className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-2xl font-black uppercase tracking-[0.12em] text-[11px] transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Coins className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Get Coins</span>
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* File Format Selection Modal */}
       <AnimatePresence>

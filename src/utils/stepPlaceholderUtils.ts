@@ -3783,14 +3783,86 @@ export function getHintTokensForBridgeNote(
 }
 
 /**
- * Parses pasted bulk text or highlighted text into individual thought questions/prompts.
- * Automatically breaks multi-line or paragraph text into individual sentences and cleans prefixes.
+ * Compiles progress notes cumulatively from Move 1 through `upToDay`.
+ * Move 1 -> Move 1 only; Move 2 -> Move 1 + Move 2; Move N -> Moves 1..N.
  */
+export function compileCumulativeProgressReportNote(options: {
+  upToDay: number;
+  allDaysContent?: any[];
+  currentDayContent?: any;
+  currentInputs?: any;
+  allDaysInputs?: any[] | Record<number, any>;
+  userOrMetadata?: any;
+}): string {
+  const {
+    upToDay,
+    allDaysContent = [],
+    currentDayContent,
+    currentInputs,
+    allDaysInputs,
+    userOrMetadata,
+  } = options;
 
-/**
- * Retrieves the normalized array of thought questions for an action step.
- * Supports array of strings, JSON strings, newline strings, and versioning.
- */
+  const targetDay = Math.max(1, Number(upToDay) || 1);
+  const compiledSections: string[] = [];
 
+  const getInputsForDay = (d: number): any => {
+    if (d === targetDay && currentInputs !== undefined && currentInputs !== null) {
+      return currentInputs;
+    }
+    if (allDaysInputs) {
+      if (Array.isArray(allDaysInputs)) {
+        const entry = allDaysInputs.find((p: any) => p && Number(p.day) === d);
+        if (entry) {
+          if (Array.isArray(entry.answers)) return entry.answers;
+          if (entry.answersMap && typeof entry.answersMap === 'object') return entry.answersMap;
+        }
+        const byIndex = allDaysInputs[d - 1];
+        if (byIndex) return byIndex;
+      } else if (typeof allDaysInputs === 'object') {
+        const byKey = (allDaysInputs as Record<number, any>)[d];
+        if (byKey !== undefined) return byKey;
+      }
+    }
+    return d === targetDay ? currentInputs : null;
+  };
 
+  for (let d = 1; d <= targetDay; d++) {
+    const dc =
+      currentDayContent && Number(currentDayContent.day) === d
+        ? currentDayContent
+        : Array.isArray(allDaysContent)
+          ? allDaysContent.find((item) => item && Number(item.day) === d)
+          : undefined;
 
+    const rawNote = typeof dc?.progressNote === 'string' ? dc.progressNote.trim() : '';
+    if (!rawNote) continue;
+
+    const mergedDaysContent = Array.isArray(allDaysContent)
+      ? allDaysContent.map((item) =>
+          item && Number(item.day) === d && dc ? dc : item
+        )
+      : dc
+        ? [dc]
+        : [];
+    if (dc && !mergedDaysContent.some((item) => item && Number(item.day) === d)) {
+      mergedDaysContent.push(dc);
+    }
+
+    const dayInputs = getInputsForDay(d);
+    const formatted = formatInterpolatedText(
+      rawNote,
+      dc,
+      dayInputs,
+      mergedDaysContent,
+      allDaysInputs,
+      userOrMetadata
+    ).trim();
+
+    if (formatted) {
+      compiledSections.push(formatted);
+    }
+  }
+
+  return compiledSections.join('\n\n');
+}
