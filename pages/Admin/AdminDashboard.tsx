@@ -49,47 +49,31 @@ export default function AdminDashboard() {
     const [migrationLogs, setMigrationLogs] = useState<string[]>([]);
     const [migrationResult, setMigrationResult] = useState<any>(null);
 
-    const [cardSettings, setCardSettings] = useState<any>({
-        blog: true,
-        explore: true,
-        growth: true,
-        impact: true,
-        archive: true,
-        ignite: true,
-        profile: true,
-        hallOfRise: true,
-    });
+    const [sprintViewNoteEnabled, setSprintViewNoteEnabled] = useState<boolean>(true);
 
     useEffect(() => {
         const docRef = doc(db, 'settings', 'participant_dashboard');
         const unsubscribe = onSnapshot(docRef, (docSnap) => {
             if (docSnap.exists()) {
                 const data = docSnap.data();
-                setCardSettings({
-                    blog: data.blog !== false,
-                    explore: data.explore !== false,
-                    growth: data.growth !== false,
-                    impact: data.impact !== false,
-                    archive: data.archive !== false,
-                    ignite: data.ignite !== false,
-                    profile: data.profile !== false,
-                    hallOfRise: data.hallOfRise !== false,
-                });
+                setSprintViewNoteEnabled(data.sprintViewNote !== false);
+            } else {
+                setSprintViewNoteEnabled(true);
             }
         }, (err) => {
-            console.error("Error subscribing to cardSettings in admin dashboard:", err);
+            console.error("Error subscribing to sprintViewNote setting in admin dashboard:", err);
         });
         return () => unsubscribe();
     }, []);
 
-    const toggleCardSetting = async (key: string) => {
-        const newValue = !cardSettings[key];
-        const updatedSettings = { ...cardSettings, [key]: newValue };
+    const toggleSprintViewNote = async () => {
+        const newValue = !sprintViewNoteEnabled;
+        setSprintViewNoteEnabled(newValue);
         const docRef = doc(db, 'settings', 'participant_dashboard');
         try {
-            await setDoc(docRef, updatedSettings);
+            await setDoc(docRef, { sprintViewNote: newValue }, { merge: true });
         } catch (err) {
-            console.error("Error updating card setting:", err);
+            console.error("Error updating Sprint View Note setting:", err);
         }
     };
 
@@ -351,43 +335,45 @@ export default function AdminDashboard() {
                                                 <span className="text-[9px] font-black tracking-widest text-[#0E7850] bg-emerald-50 px-3 py-1.5 rounded-full uppercase">Participant Controls</span>
                                                 <h3 className="text-xl font-black text-gray-900 tracking-tight italic">Participant Dashboard Card Control</h3>
                                                 <p className="text-gray-400 text-xs font-semibold leading-relaxed max-w-2xl">
-                                                    Toggle which "Step Up Your Rise" cards and widgets are active and visible on the Participant Dashboard in real-time.
+                                                    Turn the Note icon on or off on action step cards in Sprint View in real-time.
                                                 </p>
                                             </div>
                                         </div>
 
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                            {[
-                                                { key: 'ignite', title: 'Daily Ignite widget', desc: 'Displays floating Daily Ignite video/thought of the day player.' },
-                                                { key: 'blog', title: 'Read RiseBlog card', desc: 'Allows participants to see and read the latest blog post.' },
-                                                { key: 'explore', title: 'See what\'s next (Explore) card', desc: 'Recommends and links to the next sprint.' },
-                                                { key: 'growth', title: 'See your rise analysis (Growth) card', desc: 'Shows the overall completion progress and stats analyzer.' },
-                                                { key: 'impact', title: 'Become a Catalyst (Impact) card', desc: 'Displays sharing/referral options and rewards info.' },
-                                                { key: 'archive', title: 'Revisit your Rise (Archive) card', desc: 'Provides quick navigation to completed daily step submissions.' },
-                                                { key: 'profile', title: 'Complete Your Profile Card', desc: 'Prompts users to set up their custom Identity & avatar.' },
-                                                { key: 'hallOfRise', title: 'Hall of Rise Reward Card', desc: 'Notifies participants about unlocked milestone rewards.' },
-                                            ].map((card) => {
-                                                const isEnabled = cardSettings[card.key] !== false;
-                                                return (
-                                                    <div key={card.key} className="flex items-center justify-between p-5 bg-gray-50/50 rounded-2xl border border-gray-100 shadow-sm hover:bg-gray-50/85 transition-all">
-                                                        <div className="space-y-1 pr-4 text-left">
-                                                            <p className="text-xs font-black text-gray-900">{card.title}</p>
-                                                            <p className="text-[10px] text-gray-400 font-semibold leading-relaxed">{card.desc}</p>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => toggleCardSetting(card.key)}
-                                                            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isEnabled ? 'bg-primary' : 'bg-gray-300'}`}
-                                                            style={{ backgroundColor: isEnabled ? '#0E7850' : '#D1D5DB' }}
+                                            <div className="flex items-center justify-between p-5 bg-gray-50/50 rounded-2xl border border-gray-100 shadow-sm hover:bg-gray-50/85 transition-all">
+                                                <div className="space-y-1 pr-4 text-left">
+                                                    <div className="flex items-center gap-2">
+                                                        <p className="text-xs font-black text-gray-900">Note</p>
+                                                        <span
+                                                            className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                                                                sprintViewNoteEnabled
+                                                                    ? 'bg-emerald-50 text-[#0E7850] border border-emerald-200/70'
+                                                                    : 'bg-gray-100 text-gray-500 border border-gray-200'
+                                                            }`}
                                                         >
-                                                            <span
-                                                                aria-hidden="true"
-                                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isEnabled ? 'translate-x-5' : 'translate-x-0'}`}
-                                                            />
-                                                        </button>
+                                                            {sprintViewNoteEnabled ? 'On' : 'Off'}
+                                                        </span>
                                                     </div>
-                                                );
-                                            })}
+                                                    <p className="text-[10px] text-gray-400 font-semibold leading-relaxed">
+                                                        Turn the quick Note icon on or off inside Sprint View.
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={sprintViewNoteEnabled}
+                                                    aria-label="Toggle Note icon in Sprint View"
+                                                    onClick={toggleSprintViewNote}
+                                                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${sprintViewNoteEnabled ? 'bg-primary' : 'bg-gray-300'}`}
+                                                    style={{ backgroundColor: sprintViewNoteEnabled ? '#0E7850' : '#D1D5DB' }}
+                                                >
+                                                    <span
+                                                        aria-hidden="true"
+                                                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${sprintViewNoteEnabled ? 'translate-x-5' : 'translate-x-0'}`}
+                                                    />
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                 )}

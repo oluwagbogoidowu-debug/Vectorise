@@ -1968,8 +1968,9 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     (enrollment as any)?.coach_id || 
     (enrollment as any)?.coach
   );
-  // Action step card with note icon and AI research icon enabled for every user
-  const canAccessExpressNote = true;
+  const [isSprintViewNoteEnabled, setIsSprintViewNoteEnabled] = useState<boolean>(true);
+  // Action step card with note icon controlled by Admin System Participant Dashboard Card Control
+  const canAccessExpressNote = isSprintViewNoteEnabled;
 
   const handleOpenAiResearch = (stepIdx: number) => {
     setAiResearchStepIndex(stepIdx);
@@ -3636,6 +3637,25 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       setGlobalSettings(settings);
     };
     loadSettings();
+  }, []);
+
+  useEffect(() => {
+    const docRef = doc(db, 'settings', 'participant_dashboard');
+    const unsubscribe = onSnapshot(docRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        const enabled = data.sprintViewNote !== false;
+        setIsSprintViewNoteEnabled(enabled);
+        if (!enabled) {
+          setIsExpressNoteOpen(false);
+        }
+      } else {
+        setIsSprintViewNoteEnabled(true);
+      }
+    }, (err) => {
+      console.error("Error subscribing to sprintViewNote setting:", err);
+    });
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -5432,7 +5452,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       />
 
       {/* Express Note Full Bleed Modal */}
-      {isExpressNoteOpen && (
+      {isExpressNoteOpen && isSprintViewNoteEnabled && (
         <div className="fixed inset-0 z-[250] bg-white dark:bg-zinc-950 flex flex-col p-6 sm:p-12 md:p-16 animate-fade-in text-left">
           {/* Top Bar */}
           <div className="flex items-center justify-between border-b border-gray-100 dark:border-zinc-800 pb-4 mb-4">
@@ -5677,11 +5697,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
           setTaskInputs(newInputs);
         }}
-        onSaveToNote={(noteText) => {
-          if (aiResearchStepIndex === expressNoteStepIndex) {
-            setExpressNoteText(noteText);
-          }
-        }}
+        onSaveToNote={
+          isSprintViewNoteEnabled
+            ? (noteText) => {
+                if (aiResearchStepIndex === expressNoteStepIndex) {
+                  setExpressNoteText(noteText);
+                }
+              }
+            : undefined
+        }
         onLoadingChange={setIsAiResearchLoading}
       />
     </>
@@ -6973,15 +6997,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           !!dayProgress?.completed || stepCompleted;
                                         return (
                                             <div className="flex items-center gap-2">
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenExpressNote(i)}
-                                                className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
-                                                title="Note"
-                                                aria-label="Note"
-                                              >
-                                                <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
-                                              </button>
+                                              {isSprintViewNoteEnabled && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenExpressNote(i)}
+                                                  className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
+                                                  title="Note"
+                                                  aria-label="Note"
+                                                >
+                                                  <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
+                                                </button>
+                                              )}
                                               <button
                                                 type="button"
                                                 onClick={() =>
@@ -7001,23 +7027,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           if (viewingDay < (sprint?.duration || 0)) {
                                             return (
                                               <div className="flex items-center gap-2">
-                                                <button
-
-                                                  type="button"
-
-                                                  onClick={() => handleOpenExpressNote(i)}
-
-                                                  className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
-
-                                                  title="Note"
-
-                                                  aria-label="Note"
-
-                                                >
-
-                                                  <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
-
-                                                </button>
+                                                {isSprintViewNoteEnabled && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenExpressNote(i)}
+                                                    className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
+                                                    title="Note"
+                                                    aria-label="Note"
+                                                  >
+                                                    <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
+                                                  </button>
+                                                )}
 
                                                 <button
                                                   type="button"
@@ -7036,22 +7056,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           } else {
                                             return (
                                               <div className="flex items-center gap-2">
-                                                <button
-
-                                                  type="button"
-
-                                                  onClick={() => handleOpenExpressNote(i)}
-
-                                                  className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
-
-                                                  title="Note"
-
-                                                  aria-label="Note"
-
-                                                >
-
-                                                  <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
-                                                </button>
+                                                {isSprintViewNoteEnabled && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenExpressNote(i)}
+                                                    className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
+                                                    title="Note"
+                                                    aria-label="Note"
+                                                  >
+                                                    <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
+                                                  </button>
+                                                )}
                                                 <div className={`${activeFullBleed ? 'px-8 sm:px-10 py-3.5 sm:py-4 text-sm sm:text-base font-black' : 'px-6 py-2.5 text-xs font-bold'} text-emerald-600 dark:text-emerald-400 font-bold`}>
                                                   Move Complete
                                                 </div>
@@ -7061,15 +7076,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         } else {
                                           return (
                                             <div className="flex items-center gap-2">
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenExpressNote(i)}
-                                                className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
-                                                title="Note"
-                                                aria-label="Note"
-                                              >
-                                                <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
-                                              </button>
+                                              {isSprintViewNoteEnabled && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenExpressNote(i)}
+                                                  className={`${activeFullBleed ? "p-3.5 sm:p-4 rounded-2xl" : "p-2.5 rounded-xl"} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
+                                                  title="Note"
+                                                  aria-label="Note"
+                                                >
+                                                  <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
+                                                </button>
+                                              )}
                                               <button
                                                 type="button"
                                                 onClick={handleFinishDay}
@@ -7726,15 +7743,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                             </button>
 
                             <div className="flex-1 flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenExpressNote(0)}
-                                className={`${activeFullBleed ? 'p-3.5 sm:p-4 rounded-2xl' : 'p-2.5 rounded-xl'} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
-                                title="Note"
-                                aria-label="Note"
-                              >
-                                <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
-                              </button>
+                              {isSprintViewNoteEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenExpressNote(0)}
+                                  className={`${activeFullBleed ? 'p-3.5 sm:p-4 rounded-2xl' : 'p-2.5 rounded-xl'} transition-all bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 cursor-pointer active:scale-95 shadow-xs flex items-center justify-center shrink-0`}
+                                  title="Note"
+                                  aria-label="Note"
+                                >
+                                  <StickyNote className={activeFullBleed ? "w-5 h-5" : "w-4 h-4"} />
+                                </button>
+                              )}
                               {!dayProgress?.completed ? (
                                 <button
                                   type="button"
