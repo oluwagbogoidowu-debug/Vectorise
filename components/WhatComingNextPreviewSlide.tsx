@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, Lock, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Lock, X } from 'lucide-react';
 import { ActionPreviewCardConfig, DailyContent, ParticipantSprint, Sprint, User } from '../types';
 import FormattedText from './FormattedText';
 import { PollStepInput } from '../src/components/PollStepInput';
@@ -295,31 +295,18 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
       </div>
 
       {/* Top Header Bar */}
-      <div className="relative z-10 w-full max-w-2xl mx-auto flex justify-between items-center pt-2 pb-3 gap-3">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-[#0E7850]/10 border border-[#0E7850]/20 rounded-full text-[#0E7850]">
-          <Sparkles className="w-3.5 h-3.5 text-[#0E7850] animate-pulse" />
-          <span className="text-xs font-black uppercase tracking-wider whitespace-nowrap">
-            What&apos;s Coming Next
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-100 text-gray-600 text-[11px] font-black uppercase tracking-wider whitespace-nowrap">
-            <Lock className="w-3 h-3 text-gray-500" />
-            <span>Preview {safeIdx + 1} of {resolvedCards.length}</span>
-          </span>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-9 h-9 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full transition-all cursor-pointer flex items-center justify-center shadow-xs active:scale-95 shrink-0"
-              title="Close Preview"
-              aria-label="Close Preview"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+      <div className="relative z-10 w-full max-w-2xl mx-auto flex justify-end items-center pt-2 pb-2">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-6 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full transition-all cursor-pointer inline-flex items-center justify-center shadow-xs active:scale-95 shrink-0"
+            title="Exit Preview"
+            aria-label="Exit Preview"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Main Full-Bleed Action Step Preview */}
@@ -333,18 +320,22 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
             transition={{ duration: 0.24, ease: 'easeOut' }}
             className="w-full space-y-6 text-left"
           >
-            {/* SprintView-matching Action Step Section Heading */}
-            <div className="flex items-center justify-between gap-3">
+            <div className="space-y-4">
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-gray-950 tracking-tight leading-[1.02]">
+                What&apos;s
+                <br />
+                Coming
+                <br />
+                Next
+              </h1>
+
+              {/* SprintView-matching Action Step Section Heading */}
               <div className="flex items-center gap-2 text-xs sm:text-sm font-black uppercase tracking-[0.25em] text-[#0E7850]">
                 <span className="w-2 h-2 rounded-full bg-[#0E7850] inline-block shrink-0" />
                 <span>
                   Move {activeCard.day} • Action Step {activeCard.stepIndex + 1}
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-widest text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0">
-                <Lock className="w-3 h-3" />
-                <span>Locked</span>
-              </span>
             </div>
 
             {/* Action Step Prompt — Bigger & Bold */}

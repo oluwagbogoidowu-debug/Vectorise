@@ -874,6 +874,7 @@ const DaySuccessPage: React.FC = () => {
         cards={(pendingPreviewTransition?.resolvedSprint || liveSprint || location.state?.sprint)?.actionPreviewCards || []}
         enrollment={pendingPreviewTransition?.currentEnrollment || liveEnrollment || location.state?.enrollment || null}
         user={user}
+        onClose={() => setShowWhatsComingNext(false)}
         onContinue={() => {
           const ctx = pendingPreviewTransition;
           if (ctx?.requiresPayment) {
