@@ -3497,10 +3497,58 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     if (!enrollmentId) return;
+    let isCancelled = false;
     let unsubSprint: (() => void) | undefined;
     let deepLinkApplied = false;
+    const isPastRunView = Boolean((location.state as any)?.isPastRunView);
+    const requestedVersionNumber = (location.state as any)?.requestedVersionNumber as number | undefined;
+    const stateEnrollment = (location.state as any)?.enrollment as ParticipantSprint | undefined;
+    const stateUserId = stateEnrollment?.user_id;
+    let latestEnrollment: ParticipantSprint | null = isCoachReviewFlag && stateEnrollment ? stateEnrollment : null;
+    let latestCanonicalSprint: Sprint | null = null;
+    const versionCache: Record<string, Sprint> = {};
+
+    const processSprintForState = (s: Sprint): Sprint => {
+      const approvedDailyContent = (Array.isArray(s.dailyContent) && s.dailyContent.length > 0)
+        ? s.dailyContent
+        : (Array.isArray(s.pendingChanges?.dailyContent) ? s.pendingChanges.dailyContent : []);
+
+      return {
+        ...s,
+        dailyContent: approvedDailyContent.map((c: any) => ({
+          ...c,
+          taskPrompts: (c as any).taskPrompts || [c.taskPrompt || '']
+        })),
+        duration: s.duration || s.pendingChanges?.duration || 0,
+        outcomes: Array.isArray(s.outcomes) && s.outcomes.length > 0 ? s.outcomes : (Array.isArray(s.pendingChanges?.outcomes) ? s.pendingChanges.outcomes : []),
+        forWho: Array.isArray(s.forWho) && s.forWho.length > 0 ? s.forWho : (Array.isArray(s.pendingChanges?.forWho) ? s.pendingChanges.forWho : []),
+        notForWho: Array.isArray(s.notForWho) && s.notForWho.length > 0 ? s.notForWho : (Array.isArray(s.pendingChanges?.notForWho) ? s.pendingChanges.notForWho : []),
+        methodSnapshot: Array.isArray(s.methodSnapshot) && s.methodSnapshot.length > 0 ? s.methodSnapshot : (Array.isArray(s.pendingChanges?.methodSnapshot) ? s.pendingChanges.methodSnapshot : []),
+        dynamicSections: Array.isArray(s.dynamicSections) && s.dynamicSections.length > 0 ? s.dynamicSections : (Array.isArray(s.pendingChanges?.dynamicSections) ? s.pendingChanges.dynamicSections : [])
+      };
+    };
+
+    const syncResolvedSprint = async (enr: ParticipantSprint | null, canonical: Sprint | null) => {
+      if (!canonical || isCancelled) return;
+      const effectiveEnrollment = enr
+        ? (requestedVersionNumber ? { ...enr, sprintVersionNumber: requestedVersionNumber } : enr)
+        : (requestedVersionNumber ? ({ sprintVersionNumber: requestedVersionNumber } as Partial<ParticipantSprint>) : null);
+
+      const cacheKey = `${canonical.id}_v${effectiveEnrollment?.sprintVersionNumber || 'auto'}_curr${canonical.versionNumber || 1}_${canonical.updatedAt || ''}`;
+      if (versionCache[cacheKey]) {
+        if (!isCancelled) setSprint(versionCache[cacheKey]);
+        return;
+      }
+
+      const resolved = await sprintService.resolveSprintForEnrollment(canonical, effectiveEnrollment);
+      if (isCancelled) return;
+      const processed = processSprintForState(resolved || canonical);
+      versionCache[cacheKey] = processed;
+      setSprint(processed);
+    };
 
     const handleLoadedEnrollment = (data: ParticipantSprint) => {
+      latestEnrollment = data;
       setEnrollment(data);
       if (data.soundDisabled !== undefined) {
         setSoundEnabled(!data.soundDisabled);
@@ -3508,27 +3556,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       if (data.notificationsDisabled !== undefined) {
         setNotificationsEnabled(!data.notificationsDisabled);
       }
+      if (latestCanonicalSprint) {
+        syncResolvedSprint(latestEnrollment, latestCanonicalSprint);
+      }
       if (!unsubSprint) {
         unsubSprint = sprintService.subscribeToSprint(data.sprint_id, (found) => {
           if (found) {
-            const approvedDailyContent = (Array.isArray(found.dailyContent) && found.dailyContent.length > 0)
-              ? found.dailyContent
-              : (Array.isArray(found.pendingChanges?.dailyContent) ? found.pendingChanges.dailyContent : []);
-
-            const processed = {
-              ...found,
-              dailyContent: approvedDailyContent.map((c: any) => ({
-                ...c,
-                taskPrompts: (c as any).taskPrompts || [c.taskPrompt || '']
-              })),
-              duration: found.duration || found.pendingChanges?.duration || 0,
-              outcomes: Array.isArray(found.outcomes) && found.outcomes.length > 0 ? found.outcomes : (Array.isArray(found.pendingChanges?.outcomes) ? found.pendingChanges.outcomes : []),
-              forWho: Array.isArray(found.forWho) && found.forWho.length > 0 ? found.forWho : (Array.isArray(found.pendingChanges?.forWho) ? found.pendingChanges.forWho : []),
-              notForWho: Array.isArray(found.notForWho) && found.notForWho.length > 0 ? found.notForWho : (Array.isArray(found.pendingChanges?.notForWho) ? found.pendingChanges.notForWho : []),
-              methodSnapshot: Array.isArray(found.methodSnapshot) && found.methodSnapshot.length > 0 ? found.methodSnapshot : (Array.isArray(found.pendingChanges?.methodSnapshot) ? found.pendingChanges.methodSnapshot : []),
-              dynamicSections: Array.isArray(found.dynamicSections) && found.dynamicSections.length > 0 ? found.dynamicSections : (Array.isArray(found.pendingChanges?.dynamicSections) ? found.pendingChanges.dynamicSections : [])
-            };
-            setSprint(processed);
+            latestCanonicalSprint = found;
+            syncResolvedSprint(latestEnrollment, found);
           }
         });
       }
@@ -3558,20 +3593,19 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
       }
     };
 
-    const stateEnrollment = (location.state as any)?.enrollment as ParticipantSprint | undefined;
-    const stateUserId = stateEnrollment?.user_id;
-
     let unsubscribe: () => void = () => {};
     if (isCoachReviewFlag && stateUserId) {
       if (stateEnrollment) {
         handleLoadedEnrollment(stateEnrollment);
       }
-      const directRef = doc(db, "users", stateUserId, "enrollments", enrollmentId);
-      unsubscribe = onSnapshot(directRef, (snap) => {
-        if (snap.exists()) {
-          handleLoadedEnrollment({ id: snap.id, ...snap.data() } as ParticipantSprint);
-        }
-      });
+      if (!isPastRunView) {
+        const directRef = doc(db, "users", stateUserId, "enrollments", enrollmentId);
+        unsubscribe = onSnapshot(directRef, (snap) => {
+          if (snap.exists()) {
+            handleLoadedEnrollment({ id: snap.id, ...snap.data() } as ParticipantSprint);
+          }
+        });
+      }
     } else {
       unsubscribe = sprintService.subscribeToEnrollment(
         enrollmentId,
@@ -3584,6 +3618,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     return () => {
+      isCancelled = true;
       unsubscribe();
       if (unsubSprint) unsubSprint();
     };

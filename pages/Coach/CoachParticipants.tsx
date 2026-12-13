@@ -2,11 +2,12 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { MOCK_USERS } from '../../services/mockData';
-import { Participant, Sprint, ParticipantSprint, CoachingComment, UserRole, DailyContent, InteractionUser } from '../../types';
+import { Participant, Sprint, ParticipantSprint, CoachingComment, UserRole, DailyContent, InteractionUser, SprintVersionSnapshot } from '../../types';
 import Button from '../../components/Button';
 import CustomSelect from '../../components/CustomSelect';
 import { sprintService } from '../../services/sprintService';
 import { userService } from '../../services/userService';
+import { resolveVersionNumberForEnrollment, mergeSprintWithVersionSnapshot, getSprintActionStepSummary } from '../../src/utils/sprintVersionUtils';
 import { chatService } from '../../services/chatService';
 import { notificationService } from '../../services/notificationService';
 import { db } from '../../services/firebase';
@@ -42,10 +43,15 @@ import { toast } from 'sonner';
 interface ExtendedEnrollment extends ParticipantSprint {
     student: Participant;
     sprint: Sprint;
+    canonicalSprint?: Sprint;
     isActiveToday: boolean;
     completedCount: number;
     currentMilestoneDay: number;
     latestActivityTime: number;
+    resolvedVersionNumber?: number;
+    canonicalVersionNumber?: number;
+    isFormerVersion?: boolean;
+    resolvedActionStepCount?: number;
 }
 
 const getEnrollmentLatestActivityTime = (ps: any): number => {
@@ -185,7 +191,9 @@ export const CoachParticipants: React.FC = () => {
     const [isLoading, setIsLoading] = useState(true);
     
     // Interactive views
+    const [versionsBySprintId, setVersionsBySprintId] = useState<Record<string, SprintVersionSnapshot[]>>({});
     const [viewingSubmission, setViewingSubmission] = useState<{enrollment: ExtendedEnrollment, day: number} | null>(null);
+    const [selectedRunNumber, setSelectedRunNumber] = useState<number | null>(null);
     const [activeDayContent, setActiveDayContent] = useState<DailyContent | null>(null);
     const [isDayContentLoading, setIsDayContentLoading] = useState<boolean>(false);
     const [revealedHints, setRevealedHints] = useState<{ [key: number]: boolean }>({});
@@ -639,21 +647,53 @@ export const CoachParticipants: React.FC = () => {
                 const now = new Date();
                 const sprintMap = new Map<string, Sprint>(availableSprints.map(s => [s.id, s]));
 
-                const enriched = enrollments.map(ps => {
+                // Pre-load archived version snapshots for sprints with version history
+                const versionedSprintIds = Array.from(new Set(
+                    availableSprints
+                        .filter(s =>
+                            (Number(s.versionNumber || 1) > 1) ||
+                            (Number(s.archivedVersionsCount || 0) > 0) ||
+                            (Array.isArray(s.versionTimeline) && s.versionTimeline.length > 1)
+                        )
+                        .map(s => s.id)
+                ));
+                // Also include any sprintId referenced by enrollments that already carry sprintVersionNumber
+                enrollments.forEach(enr => {
+                    if (enr.sprint_id && enr.sprintVersionNumber && !versionedSprintIds.includes(enr.sprint_id)) {
+                        versionedSprintIds.push(enr.sprint_id);
+                    }
+                });
+
+                const loadedVersionsMap: Record<string, SprintVersionSnapshot[]> = {};
+                if (versionedSprintIds.length > 0) {
+                    await Promise.all(
+                        versionedSprintIds.map(async (sId) => {
+                            try {
+                                const snaps = await sprintService.getSprintVersions(sId);
+                                if (snaps.length > 0) {
+                                    loadedVersionsMap[sId] = snaps;
+                                }
+                            } catch (e) {}
+                        })
+                    );
+                }
+                setVersionsBySprintId(loadedVersionsMap);
+
+                const enriched = enrollments.map((ps): ExtendedEnrollment | null => {
                     if (!ps || !ps.user_id) return null;
 
-                    const student = dbParticipants.find(u => u.id === ps.user_id) || 
+                    const student = (dbParticipants.find(u => u.id === ps.user_id) || 
                                    MOCK_USERS.find(u => u.id === ps.user_id) || {
                                        id: ps.user_id,
                                        name: (ps as any).userName || (ps as any).studentName || (ps as any).userEmail?.split('@')[0] || `Participant ${ps.user_id.slice(0, 6)}`,
                                        email: (ps as any).userEmail || '',
                                        role: UserRole.PARTICIPANT,
                                        profileImageUrl: (ps as any).userPhoto || (ps as any).profileImageUrl || `https://picsum.photos/seed/${ps.user_id}/100/100`
-                                   } as Participant;
+                                   }) as Participant;
 
-                    let sprint = sprintMap.get(ps.sprint_id);
-                    if (!sprint) {
-                        sprint = {
+                    let canonicalSprint = sprintMap.get(ps.sprint_id);
+                    if (!canonicalSprint) {
+                        canonicalSprint = {
                             id: ps.sprint_id,
                             title: (ps as any).sprintTitle || `Sprint #${ps.sprint_id.slice(0, 8)}`,
                             duration: ps.progress?.length || 7,
@@ -661,6 +701,19 @@ export const CoachParticipants: React.FC = () => {
                             coachId: user.id
                         } as Sprint;
                     }
+
+                    const sprintVersions = loadedVersionsMap[ps.sprint_id] || [];
+                    const canonicalVersionNumber = Math.max(1, Number(canonicalSprint.versionNumber || 1));
+                    const resolvedVersionNumber = resolveVersionNumberForEnrollment(ps, canonicalSprint, sprintVersions);
+                    const matchedSnapshot = resolvedVersionNumber < canonicalVersionNumber
+                        ? sprintVersions.find(v => v.versionNumber === resolvedVersionNumber)
+                        : undefined;
+                    const sprint = matchedSnapshot
+                        ? mergeSprintWithVersionSnapshot(canonicalSprint, matchedSnapshot)
+                        : canonicalSprint;
+
+                    const stepSummary = getSprintActionStepSummary(sprint);
+                    const resolvedActionStepCount = ps.sprintActionStepCount || stepSummary.totalSteps;
 
                     const progressList = Array.isArray(ps.progress) ? ps.progress : [];
                     const completions = progressList.filter(p => p && p.completed);
@@ -684,10 +737,15 @@ export const CoachParticipants: React.FC = () => {
                         progress: progressList,
                         student,
                         sprint,
+                        canonicalSprint,
                         isActiveToday,
                         completedCount: clampedCompletedCount,
                         currentMilestoneDay: clampedMilestoneDay,
-                        latestActivityTime
+                        latestActivityTime,
+                        resolvedVersionNumber,
+                        canonicalVersionNumber,
+                        isFormerVersion: resolvedVersionNumber < canonicalVersionNumber,
+                        resolvedActionStepCount
                     };
                 }).filter((e): e is ExtendedEnrollment => e !== null);
 
@@ -722,6 +780,92 @@ export const CoachParticipants: React.FC = () => {
         }
     }, [isLoading, allEnrollments]);
 
+    // Reset selected run when switching to a different participant enrollment
+    useEffect(() => {
+        if (!viewingSubmission) {
+            setSelectedRunNumber(null);
+            return;
+        }
+        const enr = viewingSubmission.enrollment;
+        const defaultRunNum = enr.currentRun || enr.runNumber || ((enr.pastRuns?.length || 0) + 1);
+        setSelectedRunNumber(defaultRunNum);
+    }, [viewingSubmission?.enrollment.id]);
+
+    // Derive active run / version view context when reviewing a submission
+    const activeReviewContext = useMemo(() => {
+        if (!viewingSubmission) return null;
+        const enr = viewingSubmission.enrollment;
+        const pastRuns = Array.isArray(enr.pastRuns) ? enr.pastRuns : [];
+        const currentRunNum = enr.currentRun || enr.runNumber || (pastRuns.length + 1);
+        const targetRunNum = selectedRunNumber || currentRunNum;
+        const matchedPastRun = targetRunNum !== currentRunNum
+            ? pastRuns.find(r => r.runNumber === targetRunNum)
+            : undefined;
+
+        const canonicalSprint = enr.canonicalSprint || enr.sprint;
+        const canonicalVer = Math.max(1, Number(canonicalSprint?.versionNumber || enr.canonicalVersionNumber || 1));
+        const sprintVersions = versionsBySprintId[enr.sprint_id] || [];
+
+        const runDescriptor: Partial<ParticipantSprint> = matchedPastRun
+            ? {
+                ...enr,
+                started_at: matchedPastRun.started_at,
+                completed_at: matchedPastRun.completed_at,
+                status: matchedPastRun.status,
+                progress: matchedPastRun.progress,
+                sprintVersionNumber: matchedPastRun.sprintVersionNumber,
+                sprintActionStepCount: matchedPastRun.sprintActionStepCount,
+              }
+            : enr;
+
+        const resolvedVer = resolveVersionNumberForEnrollment(runDescriptor, canonicalSprint, sprintVersions);
+        const snap = resolvedVer < canonicalVer
+            ? sprintVersions.find(v => v.versionNumber === resolvedVer)
+            : undefined;
+        const resolvedSprint = snap
+            ? mergeSprintWithVersionSnapshot(canonicalSprint, snap)
+            : (matchedPastRun ? canonicalSprint : enr.sprint);
+
+        const activeProgress = matchedPastRun
+            ? (Array.isArray(matchedPastRun.progress) ? matchedPastRun.progress : [])
+            : (Array.isArray(enr.progress) ? enr.progress : []);
+        const completedCount = Math.min(
+            activeProgress.filter(p => p && p.completed).length,
+            resolvedSprint.duration || activeProgress.length || 5
+        );
+        const stepCount = (matchedPastRun?.sprintActionStepCount)
+            || (!matchedPastRun ? enr.resolvedActionStepCount : undefined)
+            || getSprintActionStepSummary(resolvedSprint).totalSteps;
+
+        const runTabs = [
+            ...pastRuns.map(pr => ({
+                runNumber: pr.runNumber,
+                versionNumber: resolveVersionNumberForEnrollment(pr, canonicalSprint, sprintVersions),
+                isCurrent: false
+            })),
+            {
+                runNumber: currentRunNum,
+                versionNumber: resolveVersionNumberForEnrollment(enr, canonicalSprint, sprintVersions),
+                isCurrent: true
+            }
+        ];
+
+        return {
+            isPastRun: Boolean(matchedPastRun),
+            runNumber: targetRunNum,
+            currentRunNum,
+            runTabs,
+            sprint: resolvedSprint,
+            canonicalSprint,
+            canonicalVersionNumber: canonicalVer,
+            versionNumber: resolvedVer,
+            isFormerVersion: resolvedVer < canonicalVer,
+            stepCount,
+            progress: activeProgress,
+            completedCount
+        };
+    }, [viewingSubmission, selectedRunNumber, versionsBySprintId]);
+
     // Load day content and fresh participant enrollment when reviewing a submission
     useEffect(() => {
         if (!viewingSubmission) {
@@ -732,9 +876,10 @@ export const CoachParticipants: React.FC = () => {
         let isMounted = true;
         const sprintId = viewingSubmission.enrollment.sprint_id || viewingSubmission.enrollment.sprint?.id;
         const day = viewingSubmission.day;
+        const currentSprintForRun = activeReviewContext?.sprint || viewingSubmission.enrollment.sprint;
 
-        const existingContent = Array.isArray(viewingSubmission.enrollment.sprint.dailyContent)
-            ? viewingSubmission.enrollment.sprint.dailyContent.find(c => c && Number(c.day) === Number(day))
+        const existingContent = Array.isArray(currentSprintForRun?.dailyContent)
+            ? currentSprintForRun.dailyContent.find(c => c && Number(c.day) === Number(day))
             : null;
 
         if (existingContent && ((existingContent.taskPrompts && existingContent.taskPrompts.length > 0) || existingContent.taskPrompt || existingContent.lessonText)) {
@@ -770,7 +915,6 @@ export const CoachParticipants: React.FC = () => {
                                 });
                             }
                         }, async () => {
-                            // Fallback single-fetch if snapshot fails
                             try {
                                 const snapSing = await getDoc(doc(db, 'users', userId, 'enrollment', enrollId));
                                 if (snapSing.exists() && isMounted) {
@@ -794,16 +938,49 @@ export const CoachParticipants: React.FC = () => {
                     } catch (e) {}
                 }
 
-                // 2. Fetch daily content
+                // 2. Fetch canonical sprint + archive snapshots and resolve the exact version this participant did
                 if (sprintId) {
-                    const fullSprint = await sprintService.getSprintById(sprintId, true);
-                    if (fullSprint && Array.isArray(fullSprint.dailyContent)) {
-                        const dayMatch = fullSprint.dailyContent.find(c => c && Number(c.day) === Number(day));
-                        if (dayMatch && isMounted) {
-                            setActiveDayContent(dayMatch);
-                            viewingSubmission.enrollment.sprint.dailyContent = fullSprint.dailyContent;
-                            setIsDayContentLoading(false);
-                            return;
+                    const [fullSprint, versions] = await Promise.all([
+                        sprintService.getSprintById(sprintId, true),
+                        sprintService.getSprintVersions(sprintId)
+                    ]);
+                    if (versions.length > 0 && isMounted) {
+                        setVersionsBySprintId(prev => ({ ...prev, [sprintId]: versions }));
+                    }
+                    const effectiveRunDescriptor: Partial<ParticipantSprint> = activeReviewContext
+                        ? {
+                            ...viewingSubmission.enrollment,
+                            sprintVersionNumber: activeReviewContext.versionNumber
+                          }
+                        : viewingSubmission.enrollment;
+
+                    const resolvedForUser = fullSprint
+                        ? (await sprintService.resolveSprintForEnrollment(fullSprint, effectiveRunDescriptor, versions)) || fullSprint
+                        : currentSprintForRun;
+
+                    if (resolvedForUser && Array.isArray(resolvedForUser.dailyContent)) {
+                        const dayMatch = resolvedForUser.dailyContent.find(c => c && Number(c.day) === Number(day));
+                        if (isMounted) {
+                            if (dayMatch) {
+                                setActiveDayContent(dayMatch);
+                            }
+                            if (!activeReviewContext?.isPastRun) {
+                                setViewingSubmission(prev => {
+                                    if (!prev || prev.enrollment.id !== enrollId) return prev;
+                                    return {
+                                        ...prev,
+                                        enrollment: {
+                                            ...prev.enrollment,
+                                            canonicalSprint: fullSprint || prev.enrollment.canonicalSprint,
+                                            sprint: resolvedForUser
+                                        }
+                                    };
+                                });
+                            }
+                            if (dayMatch) {
+                                setIsDayContentLoading(false);
+                                return;
+                            }
                         }
                     }
                 }
@@ -836,7 +1013,7 @@ export const CoachParticipants: React.FC = () => {
                 unsubscribeEnrollment();
             }
         };
-    }, [viewingSubmission?.enrollment.id, viewingSubmission?.enrollment.sprint_id, viewingSubmission?.enrollment.sprint?.id, viewingSubmission?.day]);
+    }, [viewingSubmission?.enrollment.id, viewingSubmission?.enrollment.sprint_id, viewingSubmission?.day, selectedRunNumber]);
 
     // Live chat messages for the reviewed day
     useEffect(() => {
@@ -1061,11 +1238,27 @@ export const CoachParticipants: React.FC = () => {
                             </button>
                             <div>
                                 <h1 className="text-xl md:text-2xl font-black text-gray-900 tracking-tight">
-                                    {viewingSubmission.enrollment.sprint.title}
+                                    {(activeReviewContext?.sprint || viewingSubmission.enrollment.sprint).title}
                                 </h1>
-                                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mt-0.5">
-                                    Move {viewingSubmission.day} Review
-                                </p>
+                                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                    <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">
+                                        Move {viewingSubmission.day} Review
+                                    </p>
+                                    {((activeReviewContext?.canonicalVersionNumber || 1) > 1 || activeReviewContext?.isFormerVersion) && (
+                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                                            activeReviewContext?.isFormerVersion
+                                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        }`}>
+                                            <span>v{activeReviewContext?.versionNumber || 1}</span>
+                                            <span>•</span>
+                                            <span>{activeReviewContext?.isFormerVersion ? 'Archived Version' : 'Latest Version'}</span>
+                                            {activeReviewContext?.stepCount ? (
+                                                <span>({activeReviewContext.stepCount} Steps)</span>
+                                            ) : null}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
@@ -1075,13 +1268,24 @@ export const CoachParticipants: React.FC = () => {
                                 type="button"
                                 onClick={() => {
                                     const enroll = viewingSubmission.enrollment;
+                                    const targetSprint = activeReviewContext?.sprint || enroll.sprint;
+                                    const runEnrollment = activeReviewContext?.isPastRun
+                                        ? {
+                                            ...enroll,
+                                            progress: activeReviewContext.progress,
+                                            sprintVersionNumber: activeReviewContext.versionNumber,
+                                            status: 'completed' as const
+                                          }
+                                        : enroll;
                                     navigate(`/participant/sprint/${enroll.id}?day=${viewingSubmission.day}&coachReview=true`, {
                                         state: {
                                             coachReview: true,
-                                            enrollment: enroll,
-                                            sprint: enroll.sprint,
+                                            enrollment: runEnrollment,
+                                            sprint: targetSprint,
                                             student: enroll.student,
                                             targetDay: viewingSubmission.day,
+                                            isPastRunView: activeReviewContext?.isPastRun || false,
+                                            requestedVersionNumber: activeReviewContext?.versionNumber,
                                             returnToUrl: `/coach/participants?studentId=${encodeURIComponent(enroll.user_id)}&sprintId=${encodeURIComponent(enroll.sprint_id)}&day=${viewingSubmission.day}`,
                                         },
                                     });
@@ -1108,11 +1312,11 @@ export const CoachParticipants: React.FC = () => {
                                         {((viewingSubmission.enrollment.currentRun && viewingSubmission.enrollment.currentRun > 1) || (viewingSubmission.enrollment.runNumber && viewingSubmission.enrollment.runNumber > 1) || (Array.isArray(viewingSubmission.enrollment.pastRuns) && viewingSubmission.enrollment.pastRuns.length > 0)) && (
                                             <span className="text-[8px] font-black bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded uppercase tracking-wider border border-purple-100 flex items-center gap-0.5">
                                                 <RotateCcw className="w-2.5 h-2.5" />
-                                                <span>Run {viewingSubmission.enrollment.currentRun || viewingSubmission.enrollment.runNumber || ((viewingSubmission.enrollment.pastRuns?.length || 0) + 1)}</span>
+                                                <span>Run {activeReviewContext?.runNumber || viewingSubmission.enrollment.currentRun || viewingSubmission.enrollment.runNumber || ((viewingSubmission.enrollment.pastRuns?.length || 0) + 1)}</span>
                                             </span>
                                         )}
                                         <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider">
-                                            {Math.min(viewingSubmission.enrollment.completedCount, viewingSubmission.enrollment.sprint.duration || 5)} / {viewingSubmission.enrollment.sprint.duration || 5} Moves Completed
+                                            {Math.min(activeReviewContext?.completedCount ?? viewingSubmission.enrollment.completedCount, (activeReviewContext?.sprint || viewingSubmission.enrollment.sprint).duration || 5)} / {(activeReviewContext?.sprint || viewingSubmission.enrollment.sprint).duration || 5} Moves Completed
                                         </p>
                                     </div>
                                 </div>
@@ -1120,15 +1324,51 @@ export const CoachParticipants: React.FC = () => {
                         </div>
                     </header>
 
+                    {/* Run Switcher when participant has completed multiple runs (possibly across versions) */}
+                    {activeReviewContext && activeReviewContext.runTabs.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2 bg-white border border-gray-100 rounded-2xl px-4 py-3 shadow-xs">
+                            <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest mr-1">
+                                Recorded Runs:
+                            </span>
+                            {activeReviewContext.runTabs.map((tab) => {
+                                const isSelected = tab.runNumber === activeReviewContext.runNumber;
+                                return (
+                                    <button
+                                        key={tab.runNumber}
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedRunNumber(tab.runNumber);
+                                            setViewingSubmission(prev => prev ? { ...prev, day: 1 } : prev);
+                                        }}
+                                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border flex items-center gap-1.5 ${
+                                            isSelected
+                                                ? 'bg-gray-900 text-white border-gray-900 shadow-xs'
+                                                : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                                        }`}
+                                    >
+                                        <RotateCcw className="w-3 h-3" />
+                                        <span>Run {tab.runNumber}</span>
+                                        <span className={`px-1.5 py-0.5 rounded text-[9px] ${
+                                            isSelected ? 'bg-white/20 text-white' : 'bg-white text-gray-700 border border-gray-200'
+                                        }`}>
+                                            v{tab.versionNumber}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+
                     {/* Move Day Selector - Exact SprintView Style */}
                     <div className="space-y-3">
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
                             Select Move Day
                         </p>
                         <div className="flex overflow-x-auto gap-4 pb-4 no-scrollbar scroll-smooth px-1">
-                            {Array.from({ length: viewingSubmission.enrollment.sprint.duration || 5 }, (_, i) => i + 1).map((day) => {
+                            {Array.from({ length: (activeReviewContext?.sprint || viewingSubmission.enrollment.sprint).duration || 5 }, (_, i) => i + 1).map((day) => {
                                 const isActive = viewingSubmission.day === day;
-                                const prog = viewingSubmission.enrollment.progress?.find((p) => p.day === day);
+                                const progList = activeReviewContext?.progress || viewingSubmission.enrollment.progress;
+                                const prog = progList?.find((p) => p.day === day);
                                 const isCompleted = prog?.completed;
 
                                 return (
@@ -1197,7 +1437,7 @@ export const CoachParticipants: React.FC = () => {
                                                 <div className="h-4 bg-gray-100 rounded w-2/3"></div>
                                             </div>
                                         ) : (
-                                            <FormattedText text={activeDayContent?.lessonText || viewingSubmission.enrollment.sprint.dailyContent?.find(c => c.day === viewingSubmission.day)?.lessonText || "No lesson text recorded for this day."} />
+                                            <FormattedText text={activeDayContent?.lessonText || (activeReviewContext?.sprint || viewingSubmission.enrollment.sprint).dailyContent?.find(c => c.day === viewingSubmission.day)?.lessonText || "No lesson text recorded for this day."} />
                                         )}
                                     </div>
                                 </div>
@@ -1207,8 +1447,10 @@ export const CoachParticipants: React.FC = () => {
                         {/* 2. Today's Moves (Participant's Submitted Responses - Sideways Swipe Cards) */}
                         <div className="space-y-4">
                             {(() => {
-                                let progressObj = viewingSubmission.enrollment.progress.find(p => Number(p.day) === Number(viewingSubmission.day));
-                                if (!progressObj || (!progressObj.completed && (!progressObj.answers || progressObj.answers.length === 0) && !progressObj.submission)) {
+                                const targetSprintForReview = activeReviewContext?.sprint || viewingSubmission.enrollment.sprint;
+                                const progressList = activeReviewContext?.progress || viewingSubmission.enrollment.progress;
+                                let progressObj = progressList.find(p => Number(p.day) === Number(viewingSubmission.day));
+                                if (!activeReviewContext?.isPastRun && (!progressObj || (!progressObj.completed && (!progressObj.answers || progressObj.answers.length === 0) && !progressObj.submission))) {
                                     const pastRuns = (viewingSubmission.enrollment as any).pastRuns;
                                     if (Array.isArray(pastRuns)) {
                                         for (let r = pastRuns.length - 1; r >= 0; r--) {
@@ -1221,9 +1463,8 @@ export const CoachParticipants: React.FC = () => {
                                     }
                                 }
                                 const sub = progressObj?.submission;
-                                const contentData = activeDayContent || viewingSubmission.enrollment.sprint.dailyContent?.find(c => Number(c.day) === Number(viewingSubmission.day));
-                                const sprintDailyContent = viewingSubmission.enrollment.sprint.dailyContent;
-                                const progressList = viewingSubmission.enrollment.progress;
+                                const contentData = activeDayContent || targetSprintForReview.dailyContent?.find(c => Number(c.day) === Number(viewingSubmission.day));
+                                const sprintDailyContent = targetSprintForReview.dailyContent;
                                 
                                 let candidatePrompts: string[] = [];
                                 if (Array.isArray(contentData?.taskPrompts) && contentData.taskPrompts.some(p => p && typeof p === 'string' && p.trim().length > 0)) {
@@ -2478,6 +2719,17 @@ export const CoachParticipants: React.FC = () => {
                                                             <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">
                                                                 {e.sprint.title} • {e.completedCount} / {e.sprint.duration || e.progress.length || 5} Moves
                                                             </p>
+                                                            {(e.canonicalVersionNumber && e.canonicalVersionNumber > 1) && (
+                                                                <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider border flex items-center gap-1 shadow-xs ${
+                                                                    e.isFormerVersion
+                                                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                }`}>
+                                                                    <span>v{e.resolvedVersionNumber || 1}</span>
+                                                                    <span>•</span>
+                                                                    <span>{e.isFormerVersion ? 'Archive' : 'Latest'}</span>
+                                                                </span>
+                                                            )}
                                                             {((e.currentRun && e.currentRun > 1) || (e.runNumber && e.runNumber > 1) || (Array.isArray(e.pastRuns) && e.pastRuns.length > 0)) && (
                                                                 <span className="text-[8px] font-black bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded uppercase tracking-wider border border-purple-100 flex items-center gap-1 shadow-xs">
                                                                     <RotateCcw className="w-2.5 h-2.5 stroke-[2.5]" />

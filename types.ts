@@ -192,6 +192,9 @@ export interface ParticipantSprintRun {
   started_at: string;
   completed_at?: string | null;
   status: 'active' | 'completed';
+  sprintVersionNumber?: number;
+  sprintVersionId?: string;
+  sprintActionStepCount?: number;
   progress: {
     day: number;
     completed: boolean;
@@ -231,6 +234,9 @@ export interface ParticipantSprint {
   coins_paid?: number;
   selectedTier?: 'standard' | 'complete';
   progressReportDownloadUnlocked?: boolean;
+  sprintVersionNumber?: number;
+  sprintVersionId?: string;
+  sprintActionStepCount?: number;
   deferredPrompts?: {
     referral?: {
       status: 'skipped' | 'completed';
@@ -261,6 +267,40 @@ export interface DynamicSection {
   title: string;
   body: string;
   type?: 'text' | 'list';
+}
+
+export interface SprintVersionSummary {
+  versionNumber: number;
+  versionId: string;
+  actionStepCount: number;
+  perMoveStepCounts?: number[];
+  createdAt: string;
+  archivedAt?: string;
+  isCurrent?: boolean;
+  changeReason?: 'original' | 'steps_increased' | 'steps_decreased' | 'steps_changed';
+  stepDelta?: number;
+}
+
+export interface SprintVersionSnapshot {
+  id: string;
+  sprintId: string;
+  versionNumber: number;
+  createdAt: string;
+  archivedAt?: string;
+  actionStepCount: number;
+  perMoveStepCounts?: number[];
+  changeReason?: string;
+  stepDelta?: number;
+  title: string;
+  subtitle?: string;
+  description: string;
+  duration: number;
+  dailyContent: DailyContent[];
+  outcomes?: string[];
+  forWho?: string[];
+  notForWho?: string[];
+  methodSnapshot?: { verb: string; description: string }[];
+  dynamicSections?: DynamicSection[];
 }
 
 export type ExperienceContentType = 'sprint' | 'blog' | 'ignite' | 'challenge';
@@ -430,6 +470,10 @@ export interface Sprint {
   isVersion?: boolean;
   versionNumber?: number;
   versionTag?: string;
+  versionUpdatedAt?: string;
+  versionTimeline?: SprintVersionSummary[];
+  archivedVersionsCount?: number;
+  isArchivedVersionView?: boolean;
   contentType?: 'sprint' | 'blog' | 'ignite' | 'challenge';
   blogBody?: string;
   blogImage?: string;

@@ -1,11 +1,12 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Sprint, DailyContent, SprintDifficulty, UserRole, Coach, DynamicSection, ActionPreviewCardConfig } from '../../types';
+import { Sprint, DailyContent, SprintDifficulty, UserRole, Coach, DynamicSection, ActionPreviewCardConfig, SprintVersionSnapshot, SprintVersionSummary } from '../../types';
 import { sprintService, normalizeMultiTextDailyContent } from '../../services/sprintService';
 import { sanitizeData, safeClone } from '../../services/userService';
 import Button from '../../components/Button';
 import { isRegistryIncomplete, isSprintIncomplete, getSprintPaymentMode } from '../../utils/sprintUtils';
+import { countDayActionSteps } from '../../src/utils/sprintVersionUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { ALL_CATEGORIES } from '../../services/mockData';
 import { OUTCOME_TAGS } from '../../constants/sprintConstants';
@@ -437,6 +438,8 @@ const EditSprint: React.FC = () => {
   const [showCreatedPopup, setShowCreatedPopup] = useState(false);
   const [newlyCreatedSprintId, setNewlyCreatedSprintId] = useState('');
   const [allVersions, setAllVersions] = useState<Sprint[]>([]);
+  const [archivedVersions, setArchivedVersions] = useState<SprintVersionSnapshot[]>([]);
+  const [inspectingVersionSnapshot, setInspectingVersionSnapshot] = useState<SprintVersionSnapshot | null>(null);
   const [versionSettings, setVersionSettings] = useState({
       duration: 7,
       category: '',
@@ -1004,12 +1007,14 @@ const EditSprint: React.FC = () => {
           return vA - vB;
         });
         setAllVersions(sorted);
+        const snapshots = await sprintService.getSprintVersions(sprint.id);
+        setArchivedVersions(snapshots);
       } catch (err) {
         console.error("Error loading versions:", err);
       }
     };
     loadVersions();
-  }, [user?.id, sprint?.id, sprint?.parentSprintId]);
+  }, [user?.id, sprint?.id, sprint?.parentSprintId, sprint?.versionNumber, sprint?.archivedVersionsCount]);
 
 
 
@@ -2705,10 +2710,27 @@ const EditSprint: React.FC = () => {
       
       delete (updatedSprintData as any).pendingChanges;
 
-      await sprintService.updateSprint(currentSprint.id, updatedSprintData, isAdmin);
+      const prevVersionNum = Math.max(1, Number(currentSprint.versionNumber || 1));
+      const savedSprint = await sprintService.updateSprint(currentSprint.id, updatedSprintData, isAdmin);
+      const mergedAfterSave: Sprint = { ...updatedSprintData, ...(savedSprint || {}) };
+      const newVersionNum = Math.max(1, Number(mergedAfterSave.versionNumber || prevVersionNum));
       
-      setSprint(updatedSprintData);
-      setOriginalSprint(safeClone(updatedSprintData));
+      setSprint(mergedAfterSave);
+      setOriginalSprint(safeClone(mergedAfterSave));
+      setEditSettings(prev => ({
+        ...prev,
+        versionNumber: newVersionNum,
+        archivedVersionsCount: mergedAfterSave.archivedVersionsCount,
+        versionTimeline: mergedAfterSave.versionTimeline,
+      }));
+
+      if (newVersionNum > prevVersionNum) {
+        const refreshedVersions = await sprintService.getSprintVersions(currentSprint.id, true).catch(() => []);
+        setArchivedVersions(refreshedVersions);
+        toast.success(`Version v${prevVersionNum} archived & v${newVersionNum} recorded automatically for new participants.`);
+      } else if (Array.isArray(mergedAfterSave.versionTimeline) && mergedAfterSave.versionTimeline.length > 0) {
+        sprintService.getSprintVersions(currentSprint.id, true).then(setArchivedVersions).catch(() => {});
+      }
 
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 2500);
@@ -2747,6 +2769,7 @@ const EditSprint: React.FC = () => {
 
       setIsSubmittingReview(true);
       try {
+          const prevVersionNum = Math.max(1, Number(sprint.versionNumber || 1));
           const updatedSprintData: Sprint = {
               ...sprint,
               approvalStatus: 'pending_approval',
@@ -2755,9 +2778,16 @@ const EditSprint: React.FC = () => {
           };
           delete (updatedSprintData as any).pendingChanges;
 
-          await sprintService.updateSprint(sprint.id, updatedSprintData, isAdmin);
-          setSprint(updatedSprintData);
-          setOriginalSprint(safeClone(updatedSprintData));
+          const savedSprint = await sprintService.updateSprint(sprint.id, updatedSprintData, isAdmin);
+          const mergedAfterSave: Sprint = { ...updatedSprintData, ...(savedSprint || {}) };
+          const newVersionNum = Math.max(1, Number(mergedAfterSave.versionNumber || prevVersionNum));
+          setSprint(mergedAfterSave);
+          setOriginalSprint(safeClone(mergedAfterSave));
+          if (newVersionNum > prevVersionNum) {
+              const refreshedVersions = await sprintService.getSprintVersions(sprint.id, true).catch(() => []);
+              setArchivedVersions(refreshedVersions);
+              toast.success(`Version v${prevVersionNum} archived & v${newVersionNum} recorded automatically.`);
+          }
           alert("Sprint submitted for admin approval.");
       } catch (err) {
           alert("Submission failed. Please check your connection.");
@@ -2770,6 +2800,7 @@ const EditSprint: React.FC = () => {
       if (!sprintId || !sprint || approvalStatus === 'processing') return;
       setApprovalStatus('processing');
       try {
+          const prevVersionNum = Math.max(1, Number(sprint.versionNumber || 1));
           const approvedSprint: Sprint = {
               ...sprint,
               approvalStatus: 'approved',
@@ -2778,9 +2809,14 @@ const EditSprint: React.FC = () => {
           };
           delete (approvedSprint as any).pendingChanges;
 
-          await sprintService.approveSprint(sprintId, approvedSprint);
-          setSprint(approvedSprint);
-          setOriginalSprint(safeClone(approvedSprint));
+          const savedSprint = await sprintService.approveSprint(sprintId, approvedSprint);
+          const mergedAfterSave: Sprint = { ...approvedSprint, ...(savedSprint || {}) };
+          const newVersionNum = Math.max(1, Number(mergedAfterSave.versionNumber || prevVersionNum));
+          setSprint(mergedAfterSave);
+          setOriginalSprint(safeClone(mergedAfterSave));
+          if (newVersionNum > prevVersionNum) {
+              toast.success(`Version v${prevVersionNum} archived & v${newVersionNum} is now live.`);
+          }
           alert("Sprint approved and live!");
           navigate('/dashboard');
       } catch (err: any) {
@@ -2923,16 +2959,25 @@ const EditSprint: React.FC = () => {
         };
         delete (updatedLocalSprint as any).pendingChanges;
         
-        setSprint(updatedLocalSprint);
+        const prevVersionNum = Math.max(1, Number(sprint.versionNumber || 1));
+        const savedSprint = await sprintService.updateSprint(sprint.id, updatedLocalSprint, isAdmin);
+        const mergedAfterSave: Sprint = { ...updatedLocalSprint, ...(savedSprint || {}) };
+        const newVersionNum = Math.max(1, Number(mergedAfterSave.versionNumber || prevVersionNum));
+
+        setSprint(mergedAfterSave);
+        setOriginalSprint(safeClone(mergedAfterSave));
         setEditSettings({
-            ...updatedLocalSprint,
-            audience: updatedLocalSprint.audience || [],
-            overrideOrchestrator: updatedLocalSprint.overrideOrchestrator || false,
+            ...mergedAfterSave,
+            audience: mergedAfterSave.audience || [],
+            overrideOrchestrator: mergedAfterSave.overrideOrchestrator || false,
             dynamicSections: editSettings.dynamicSections
         });
-        
-        await sprintService.updateSprint(sprint.id, updatedLocalSprint, isAdmin);
-        setOriginalSprint(safeClone(updatedLocalSprint));
+
+        if (newVersionNum > prevVersionNum) {
+            const refreshedVersions = await sprintService.getSprintVersions(sprint.id, true).catch(() => []);
+            setArchivedVersions(refreshedVersions);
+            toast.success(`Version v${prevVersionNum} archived & v${newVersionNum} recorded automatically.`);
+        }
 
         setSettingsSaveStatus('saved');
         setTimeout(() => {
@@ -3851,8 +3896,8 @@ const EditSprint: React.FC = () => {
         </header>
 
         <div className="flex flex-col gap-8">
-          {/* Version Selector Bar */}
-          {allVersions.length > 1 && sprint.previewMode !== 'flow' && (
+          {/* Version Selector Bar for Cloned Versions */}
+          {allVersions.length > 1 && (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 bg-white rounded-[2.5rem] border border-gray-100 shadow-sm animate-fade-in">
               <div className="flex flex-col gap-1 text-left px-1">
                 <span className="text-[8px] font-black uppercase text-primary tracking-[0.3em]">Sprint Versioning Control</span>
@@ -3888,6 +3933,130 @@ const EditSprint: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* Recorded Version Timeline & Immutable Participant Archive */}
+          {((sprint.versionTimeline && sprint.versionTimeline.length > 0) || archivedVersions.length > 0) && (() => {
+            const currentVerNum = Math.max(1, Number(sprint.versionNumber || 1));
+            const timelineEntries: SprintVersionSummary[] = (Array.isArray(sprint.versionTimeline) && sprint.versionTimeline.length > 0)
+              ? [...sprint.versionTimeline].sort((a, b) => a.versionNumber - b.versionNumber)
+              : [...archivedVersions].sort((a, b) => a.versionNumber - b.versionNumber).map((v) => ({
+                  versionNumber: v.versionNumber,
+                  versionId: v.id || `v${v.versionNumber}`,
+                  actionStepCount: v.actionStepCount,
+                  perMoveStepCounts: v.perMoveStepCounts,
+                  createdAt: v.createdAt,
+                  archivedAt: v.archivedAt,
+                  isCurrent: v.versionNumber === currentVerNum,
+                  changeReason: v.changeReason as any,
+                  stepDelta: v.stepDelta
+                }));
+
+            if (timelineEntries.length === 0) return null;
+
+            return (
+              <div className="bg-white rounded-[2.25rem] border border-gray-100 shadow-xs p-5 space-y-3.5 animate-fade-in">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[9px] font-black uppercase text-[#0E7850] tracking-[0.25em]">
+                      Version Timeline & Archive
+                    </span>
+                    <h3 className="text-xs font-black text-gray-900 mt-0.5">
+                      Sprint Description Link defaults to latest <span className="text-[#0E7850]">v{currentVerNum}</span> • Earlier participants remain on their archived version
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-[#0E7850] border border-emerald-100 text-[9px] font-black uppercase tracking-wider shrink-0">
+                    <Clock className="w-3 h-3" />
+                    <span>{timelineEntries.length} Recorded {timelineEntries.length === 1 ? 'Version' : 'Versions'}</span>
+                  </span>
+                </div>
+
+                <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                  {timelineEntries.map((entry, idx) => {
+                    const matchedSnap = archivedVersions.find(v => v.versionNumber === entry.versionNumber);
+                    const isLive = entry.versionNumber === currentVerNum;
+                    const createdLabel = entry.createdAt
+                      ? new Date(entry.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                      : '';
+                    const deltaLabel = entry.stepDelta && entry.stepDelta !== 0
+                      ? `${entry.stepDelta > 0 ? '+' : ''}${entry.stepDelta} ${Math.abs(entry.stepDelta) === 1 ? 'Step' : 'Steps'}`
+                      : null;
+
+                    return (
+                      <React.Fragment key={entry.versionId || entry.versionNumber}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (matchedSnap) {
+                              setInspectingVersionSnapshot(matchedSnap);
+                            } else if (isLive) {
+                              setInspectingVersionSnapshot({
+                                id: `v${currentVerNum}`,
+                                sprintId: sprint.id,
+                                versionNumber: currentVerNum,
+                                createdAt: entry.createdAt || sprint.versionUpdatedAt || sprint.updatedAt || new Date().toISOString(),
+                                actionStepCount: entry.actionStepCount,
+                                perMoveStepCounts: entry.perMoveStepCounts,
+                                title: sprint.title,
+                                subtitle: sprint.subtitle,
+                                description: sprint.description,
+                                duration: sprint.duration,
+                                dailyContent: Array.isArray(sprint.dailyContent) ? sprint.dailyContent : []
+                              });
+                            } else {
+                              toast.info(`No detailed snapshot stored for v${entry.versionNumber}.`);
+                            }
+                          }}
+                          className={`shrink-0 min-w-[180px] text-left p-3.5 rounded-2xl border transition-all cursor-pointer group ${
+                            isLive
+                              ? 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-300'
+                              : 'bg-amber-50/40 border-amber-200/80 hover:border-amber-300'
+                          }`}
+                          title="Click to inspect recorded Moves and Action Steps for this version"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                              isLive ? 'bg-[#0E7850] text-white' : 'bg-amber-600 text-white'
+                            }`}>
+                              v{entry.versionNumber}
+                            </span>
+                            <span className={`text-[9px] font-black uppercase tracking-wider ${
+                              isLive ? 'text-[#0E7850]' : 'text-amber-700'
+                            }`}>
+                              {isLive ? 'Latest Default' : 'Archived'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[11px] font-black text-gray-900">
+                            <span>{entry.actionStepCount} Action Steps</span>
+                            {deltaLabel && (
+                              <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                (entry.stepDelta || 0) > 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}>
+                                {deltaLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-1.5 text-[9px] font-bold text-gray-500">
+                            <span>{createdLabel || 'Recorded'}</span>
+                            <span className="inline-flex items-center gap-0.5 text-gray-600 group-hover:text-gray-950 font-black uppercase">
+                              <Eye className="w-3 h-3" />
+                              <span>View</span>
+                            </span>
+                          </div>
+                        </button>
+                        {idx < timelineEntries.length - 1 && (
+                          <div className="flex items-center shrink-0 text-gray-300">
+                            <ChevronRight className="w-4 h-4" />
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Changes Made Diff Carousel for Previous Versions / Auditing */}
           <ChangesMadeCarousel
@@ -9434,6 +9603,94 @@ const EditSprint: React.FC = () => {
         onClose={() => setIsCoachGuideOpen(false)} 
         onStartSpotlightTour={() => setIsSpotlightTourOpen(true)}
       />
+
+      {/* Recorded Archived Version Snapshot Modal */}
+      {inspectingVersionSnapshot && (
+        <div className="fixed inset-0 z-[320] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-[2rem] shadow-2xl border border-gray-100 w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col">
+            <div className="p-6 border-b border-gray-100 flex items-start justify-between gap-4 bg-gray-50/70">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                    inspectingVersionSnapshot.versionNumber === Math.max(1, Number(sprint?.versionNumber || 1))
+                      ? 'bg-[#0E7850] text-white'
+                      : 'bg-amber-600 text-white'
+                  }`}>
+                    Version {inspectingVersionSnapshot.versionNumber}
+                  </span>
+                  <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider">
+                    {inspectingVersionSnapshot.actionStepCount} Total Action Steps • {inspectingVersionSnapshot.duration} Moves
+                  </span>
+                </div>
+                <h3 className="text-lg font-black text-gray-900">
+                  {inspectingVersionSnapshot.title || sprint?.title}
+                </h3>
+                <p className="text-[11px] text-gray-500 font-semibold mt-0.5">
+                  Recorded {inspectingVersionSnapshot.createdAt ? new Date(inspectingVersionSnapshot.createdAt).toLocaleString() : '—'}
+                  {inspectingVersionSnapshot.archivedAt ? ` • Archived ${new Date(inspectingVersionSnapshot.archivedAt).toLocaleString()}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectingVersionSnapshot(null)}
+                className="p-2 rounded-xl bg-white border border-gray-200 text-gray-500 hover:text-gray-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              {Array.from({ length: inspectingVersionSnapshot.duration || inspectingVersionSnapshot.dailyContent?.length || 0 }, (_, idx) => idx + 1).map((dayNum) => {
+                const dayObj = inspectingVersionSnapshot.dailyContent?.find(d => Number(d.day) === dayNum);
+                const prompts = Array.isArray(dayObj?.taskPrompts) && dayObj.taskPrompts.length > 0
+                  ? dayObj.taskPrompts.filter((p: string) => p && p.trim().length > 0)
+                  : (dayObj?.taskPrompt ? [dayObj.taskPrompt] : []);
+                const stepCountForDay = dayObj ? countDayActionSteps(dayObj) : prompts.length;
+
+                return (
+                  <div key={dayNum} className="p-4 rounded-2xl border border-gray-100 bg-gray-50/60 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black uppercase tracking-widest text-[#0E7850]">
+                        Move {dayNum}
+                      </span>
+                      <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider">
+                        {stepCountForDay} Action {stepCountForDay === 1 ? 'Step' : 'Steps'}
+                      </span>
+                    </div>
+                    {dayObj?.lessonText && (
+                      <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
+                        {dayObj.lessonText}
+                      </p>
+                    )}
+                    {prompts.length > 0 ? (
+                      <ol className="space-y-1.5 pl-4 list-decimal text-xs text-gray-800 font-semibold">
+                        {prompts.map((p: string, sIdx: number) => (
+                          <li key={sIdx} className="leading-snug">{p}</li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p className="text-xs italic text-gray-400">No action steps configured in this Move.</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="p-4 border-t border-gray-100 flex items-center justify-between bg-gray-50/50">
+              <p className="text-[11px] text-gray-500 font-semibold">
+                Read-only archive snapshot used for participants who enrolled on v{inspectingVersionSnapshot.versionNumber}.
+              </p>
+              <button
+                type="button"
+                onClick={() => setInspectingVersionSnapshot(null)}
+                className="px-5 py-2.5 rounded-xl bg-gray-900 text-white text-xs font-black uppercase tracking-wider hover:bg-gray-800 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </ErrorBoundary>
   );
 };

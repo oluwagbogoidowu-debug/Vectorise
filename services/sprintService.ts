@@ -1,10 +1,11 @@
 
 import { db } from './firebase';
 import { collection, collectionGroup, query, where, getDocs, doc, setDoc, updateDoc, getDoc, addDoc, onSnapshot, deleteField, increment, serverTimestamp, deleteDoc, arrayUnion, arrayRemove, writeBatch } from 'firebase/firestore';
-import { ParticipantSprint, ParticipantSprintRun, Sprint, OrchestratorLog, OrchestrationTrigger, PaymentSource, LifecycleSlotAssignment, GlobalOrchestrationSettings, Review, Track, InteractionUser } from '../types';
+import { ParticipantSprint, ParticipantSprintRun, Sprint, OrchestratorLog, OrchestrationTrigger, PaymentSource, LifecycleSlotAssignment, GlobalOrchestrationSettings, Review, Track, InteractionUser, SprintVersionSnapshot, SprintVersionSummary } from '../types';
 import { sanitizeData, safeJSONStringify, userService } from './userService';
 import { userIdentificationService } from './userIdentificationService';
 import { ensureSeedBlogsInFirestore } from './blogService';
+import { getSprintActionStepSummary, hasActionStepCountChanged, resolveVersionNumberForEnrollment, mergeSprintWithVersionSnapshot } from '../src/utils/sprintVersionUtils';
 
 const cleanDetailsData = (raw: any): any => {
     const sanitized = sanitizeData(raw);
@@ -617,6 +618,7 @@ export const deserializeSprint = (sprint: any): any => {
 
 // In-memory cache for resolved sprint documents
 const sprintCache: Record<string, Sprint> = {};
+const sprintVersionsCache: Record<string, SprintVersionSnapshot[]> = {};
 let cachedAllEnrollments: { data: ParticipantSprint[]; cachedAt: number } | null = null;
 let cachedPublishedSprints: { data: Sprint[]; cachedAt: number } | null = null;
 let cachedAdminSprints: { data: Sprint[]; cachedAt: number } | null = null;
@@ -2069,7 +2071,14 @@ export const sprintService = {
         const hasInputs = cleanInputs.some(a => a && a.trim().length > 0) || !!(commercial?.firstActionInput && commercial.firstActionInput.trim().length > 0) || !!commercial?.completed;
         const primarySubmission = cleanInputs.find(a => a && a.trim().length > 0) || commercial?.firstActionInput || cleanInputs[0] || "";
         const now = new Date().toISOString();
-        
+        let targetSprintData: Sprint | null = null;
+        try {
+            targetSprintData = await sprintService.getSprintById(sprintId);
+        } catch (e) {}
+        const liveVersionNumber = Math.max(1, Number(targetSprintData?.versionNumber || 1));
+        const liveVersionId = `v${liveVersionNumber}`;
+        const liveStepSummary = getSprintActionStepSummary(targetSprintData || { duration });
+
         if (existing.exists()) {
             const existingData = sanitizeData(existing.data()) as ParticipantSprint;
             const isAllProgressCompleted = Array.isArray(existingData.progress) && 
@@ -2092,16 +2101,20 @@ export const sprintService = {
                 });
 
                 const previousRuns = existingData.pastRuns || [];
+                const prevVersionNumber = existingData.sprintVersionNumber || resolveVersionNumberForEnrollment(existingData, targetSprintData);
                 const completedRun: ParticipantSprintRun = {
                     runNumber: existingData.currentRun || existingData.runNumber || (previousRuns.length + 1) || 1,
                     started_at: existingData.started_at,
                     completed_at: existingData.completed_at || now,
                     status: 'completed',
+                    sprintVersionNumber: prevVersionNumber,
+                    sprintVersionId: existingData.sprintVersionId || `v${prevVersionNumber}`,
+                    ...(existingData.sprintActionStepCount ? { sprintActionStepCount: existingData.sprintActionStepCount } : {}),
                     progress: existingData.progress || []
                 };
                 const newPastRuns = [...previousRuns, completedRun];
                 const newRunNumber = newPastRuns.length + 1;
-                const effectiveDuration = duration && duration > 0 ? duration : (existingData.progress?.length || 5);
+                const effectiveDuration = targetSprintData?.duration || (duration && duration > 0 ? duration : (existingData.progress?.length || 5));
                 const freshProgress = Array.from({ length: effectiveDuration }, (_, i) => ({
                     day: i + 1,
                     completed: (i === 0 && hasInputs) ? true : false,
@@ -2119,12 +2132,16 @@ export const sprintService = {
                     completed_at: null,
                     progress: freshProgress,
                     last_activity_at: now,
+                    sprintVersionNumber: liveVersionNumber,
+                    sprintVersionId: liveVersionId,
+                    ...(liveStepSummary.totalSteps > 0 ? { sprintActionStepCount: liveStepSummary.totalSteps } : {}),
                     ...(commercial?.startedFromPreview !== undefined ? { startedFromPreview: commercial.startedFromPreview } : {}),
                     ...(commercial?.paymentUnlocked !== undefined ? { paymentUnlocked: commercial.paymentUnlocked } : commercial?.startedFromPreview ? { paymentUnlocked: false } : {}),
                     ...(commercial?.selectedTier ? { selectedTier: commercial.selectedTier } : {})
                 };
 
                 await updateDoc(enrollmentRef, sanitizeData(updatedData));
+                cachedAllEnrollments = null;
                 try {
                     const userRef = doc(db, 'users', userId);
                     await updateDoc(userRef, {
@@ -2190,6 +2207,7 @@ export const sprintService = {
                     last_activity_at: now,
                     ...previewFields
                 }));
+                cachedAllEnrollments = null;
                 existingData.status = resolvedStatus;
                 existingData.progress = updatedProgress;
                 Object.assign(existingData, previewFields);
@@ -2217,7 +2235,7 @@ export const sprintService = {
             return !isAllDaysDone;
         });
 
-        const effectiveDuration = duration && duration > 0 ? duration : 5;
+        const effectiveDuration = targetSprintData?.duration || (duration && duration > 0 ? duration : 5);
         const isPaidDirect = (commercial?.pricePaid && commercial.pricePaid > 0) ||
             (commercial?.coinsPaid && commercial.coinsPaid > 0) ||
             commercial?.source === 'coin' ||
@@ -2237,6 +2255,9 @@ export const sprintService = {
             sentNudges: [],
             soundDisabled: false,
             notificationsDisabled: false,
+            sprintVersionNumber: liveVersionNumber,
+            sprintVersionId: liveVersionId,
+            ...(liveStepSummary.totalSteps > 0 ? { sprintActionStepCount: liveStepSummary.totalSteps } : {}),
             ...(commercial?.startedFromPreview ? { startedFromPreview: true } : {}),
             paymentUnlocked: commercial?.paymentUnlocked ?? (isPaidDirect ? true : !commercial?.startedFromPreview),
             ...(commercial?.coinsPaid ? { coins_paid: commercial.coinsPaid } : {}),
@@ -2251,11 +2272,13 @@ export const sprintService = {
         };
 
         await setDoc(enrollmentRef, sanitizeData(newEnrollment));
+        cachedAllEnrollments = null;
 
-        let targetSprintData: Sprint | null = null;
         try {
             const userRef = doc(db, 'users', userId);
-            targetSprintData = await sprintService.getSprintById(sprintId);
+            if (!targetSprintData) {
+                targetSprintData = await sprintService.getSprintById(sprintId);
+            }
             const isCoachSprint = !!(targetSprintData && targetSprintData.audience && targetSprintData.audience.some((a: any) => typeof a === 'string' && a.toLowerCase().includes("coach")));
             
             await updateDoc(userRef, {
@@ -2544,12 +2567,437 @@ export const sprintService = {
         }
     },
 
-    updateSprint: async (sprintId: string, data: Partial<Sprint>, isDirect: boolean = false) => {
+    getDirectEnrollmentsForSprint: async (sprintId: string): Promise<ParticipantSprint[]> => {
+        if (!sprintId) return [];
+        const map = new Map<string, ParticipantSprint>();
+        let querySucceeded = false;
+
         try {
-            // Check in-memory cache first, then localStorage, and only fetch if completely absent
-            let existingDetails: any = sprintCache[sprintId];
+            const q = query(collectionGroup(db, 'enrollments'), where('sprint_id', '==', sprintId));
+            const snap = await getDocs(q);
+            querySucceeded = true;
+            snap.docs.forEach(d => {
+                const data = sanitizeData(d.data()) as ParticipantSprint;
+                const userId = d.ref.parent?.parent?.id || data.user_id;
+                if (userId) {
+                    map.set(d.id, { ...data, id: d.id, user_id: data.user_id || userId });
+                }
+            });
+        } catch (e) {
+            console.warn("[sprintService] getDirectEnrollmentsForSprint collectionGroup fallback:", e);
+        }
+
+        try {
+            const qSing = query(collectionGroup(db, 'enrollment'), where('sprint_id', '==', sprintId));
+            const snapSing = await getDocs(qSing);
+            querySucceeded = true;
+            snapSing.docs.forEach(d => {
+                const data = sanitizeData(d.data()) as ParticipantSprint;
+                const userId = d.ref.parent?.parent?.id || data.user_id;
+                if (userId && !map.has(d.id)) {
+                    map.set(d.id, { ...data, id: d.id, user_id: data.user_id || userId });
+                }
+            });
+        } catch (e) {}
+
+        if (!querySucceeded) {
+            const all = await sprintService.getAllEnrollments();
+            return all.filter(e => e.sprint_id === sprintId);
+        }
+        return Array.from(map.values());
+    },
+
+    getSprintVersions: async (sprintId: string, forceRefresh: boolean = false): Promise<SprintVersionSnapshot[]> => {
+        if (!sprintId || typeof sprintId !== 'string') return [];
+        if (!forceRefresh && sprintVersionsCache[sprintId]) {
+            return sprintVersionsCache[sprintId];
+        }
+
+        try {
+            let docsFound: SprintVersionSnapshot[] = [];
+
+            const catSnaps = await Promise.all(
+                EXPERIENCE_DOC_NAMES.map(async (cat) => {
+                    try {
+                        const snap = await getDocs(collection(db, EXPERIENCES_COLLECTION, cat, 'items', sprintId, 'versions'));
+                        return !snap.empty ? snap : null;
+                    } catch (e) {
+                        return null;
+                    }
+                })
+            );
+            let targetSnap = catSnaps.find(s => s !== null);
+
+            if (!targetSnap) {
+                const singSnaps = await Promise.all(
+                    EXPERIENCE_DOC_NAMES.map(async (cat) => {
+                        try {
+                            const snap = await getDocs(collection(db, EXPERIENCE_SINGULAR_COLLECTION, cat, 'items', sprintId, 'versions'));
+                            return !snap.empty ? snap : null;
+                        } catch (e) {
+                            return null;
+                        }
+                    })
+                );
+                targetSnap = singSnaps.find(s => s !== null);
+            }
+
+            if (targetSnap) {
+                docsFound = targetSnap.docs.map((d) => {
+                    const raw = sanitizeData(d.data()) || {};
+                    const deserialized = deserializeSprint({ dailyContent: raw.dailyContent });
+                    const parsedVer = Number(raw.versionNumber || String(d.id).replace(/^v/i, '') || 1);
+                    return {
+                        ...raw,
+                        id: raw.id || d.id,
+                        sprintId: raw.sprintId || sprintId,
+                        versionNumber: isNaN(parsedVer) ? 1 : parsedVer,
+                        dailyContent: Array.isArray(deserialized?.dailyContent) ? deserialized.dailyContent : []
+                    } as SprintVersionSnapshot;
+                }).sort((a, b) => a.versionNumber - b.versionNumber);
+            }
+
+            sprintVersionsCache[sprintId] = docsFound;
+            return docsFound;
+        } catch (err) {
+            console.warn(`[sprintService] Failed loading versions for ${sprintId}:`, err);
+            return sprintVersionsCache[sprintId] || [];
+        }
+    },
+
+    getSprintVersionSnapshot: async (sprintId: string, versionNumber: number): Promise<SprintVersionSnapshot | null> => {
+        if (!sprintId || !versionNumber || versionNumber < 1) return null;
+        const versions = await sprintService.getSprintVersions(sprintId, false);
+        const match = versions.find(v => v.versionNumber === versionNumber);
+        if (match) return match;
+        const refreshed = await sprintService.getSprintVersions(sprintId, true);
+        return refreshed.find(v => v.versionNumber === versionNumber) || null;
+    },
+
+    resolveSprintForEnrollment: async (
+        sprintOrId: Sprint | string,
+        enrollment: Partial<ParticipantSprint> | null | undefined,
+        preloadedVersions?: SprintVersionSnapshot[]
+    ): Promise<Sprint | null> => {
+        const canonicalSprint = typeof sprintOrId === 'string'
+            ? await sprintService.getSprintById(sprintOrId)
+            : sprintOrId;
+        if (!canonicalSprint) return null;
+
+        const currentVer = Math.max(1, Number(canonicalSprint.versionNumber || 1));
+        const hasVersionHistory =
+            currentVer > 1 ||
+            Number(canonicalSprint.archivedVersionsCount || 0) > 0 ||
+            (Array.isArray(canonicalSprint.versionTimeline) && canonicalSprint.versionTimeline.length > 1);
+
+        if (!hasVersionHistory && !enrollment?.sprintVersionNumber) {
+            return canonicalSprint;
+        }
+
+        const versions = preloadedVersions || await sprintService.getSprintVersions(canonicalSprint.id);
+        const targetVer = resolveVersionNumberForEnrollment(enrollment, canonicalSprint, versions);
+
+        if (targetVer >= currentVer) {
+            return canonicalSprint;
+        }
+
+        const snapshot = versions.find(v => v.versionNumber === targetVer);
+        if (!snapshot) {
+            return canonicalSprint;
+        }
+
+        return mergeSprintWithVersionSnapshot(canonicalSprint, snapshot);
+    },
+
+    _buildVersionSnapshotPayload: (
+        sprintData: any,
+        versionNumber: number,
+        meta: {
+            createdAt: string;
+            archivedAt?: string;
+            changeReason?: string;
+            stepDelta?: number;
+        }
+    ): SprintVersionSnapshot => {
+        const summary = getSprintActionStepSummary(sprintData);
+        const dailyContent = Array.isArray(sprintData?.dailyContent)
+            ? sprintData.dailyContent.map((dc: any) => ({ ...dc }))
+            : [];
+
+        return {
+            id: `v${versionNumber}`,
+            sprintId: sprintData.id || '',
+            versionNumber,
+            createdAt: meta.createdAt,
+            ...(meta.archivedAt ? { archivedAt: meta.archivedAt } : {}),
+            actionStepCount: summary.totalSteps,
+            perMoveStepCounts: summary.perMoveSteps,
+            ...(meta.changeReason ? { changeReason: meta.changeReason } : {}),
+            ...(meta.stepDelta !== undefined ? { stepDelta: meta.stepDelta } : {}),
+            title: sprintData.title || '',
+            subtitle: sprintData.subtitle || '',
+            description: sprintData.description || '',
+            duration: Number(sprintData.duration || dailyContent.length || 5),
+            dailyContent,
+            ...(Array.isArray(sprintData.outcomes) ? { outcomes: sprintData.outcomes } : {}),
+            ...(Array.isArray(sprintData.forWho) ? { forWho: sprintData.forWho } : {}),
+            ...(Array.isArray(sprintData.notForWho) ? { notForWho: sprintData.notForWho } : {}),
+            ...(Array.isArray(sprintData.methodSnapshot) ? { methodSnapshot: sprintData.methodSnapshot } : {}),
+            ...(Array.isArray(sprintData.dynamicSections) ? { dynamicSections: sprintData.dynamicSections } : {})
+        };
+    },
+
+    _saveVersionSnapshot: async (sprintId: string, snapshot: SprintVersionSnapshot, sprintMeta?: any): Promise<void> => {
+        const docName = getExperienceDocName(sprintMeta || snapshot);
+        const serializedSnapshot = sanitizeData(serializeSprint({ ...snapshot, sprintId }));
+        delete sprintVersionsCache[sprintId];
+
+        await Promise.all([
+            setDoc(
+                doc(db, EXPERIENCES_COLLECTION, docName, 'items', sprintId, 'versions', snapshot.id),
+                serializedSnapshot
+            ),
+            setDoc(
+                doc(db, EXPERIENCE_SINGULAR_COLLECTION, docName, 'items', sprintId, 'versions', snapshot.id),
+                serializedSnapshot
+            ).catch(() => {})
+        ]);
+    },
+
+    _applyAutoVersioningIfNeeded: async (
+        sprintId: string,
+        previousPersisted: any,
+        nextPayload: any
+    ): Promise<any> => {
+        if (!previousPersisted || (!previousPersisted.title && !Array.isArray(previousPersisted.dailyContent))) {
+            return nextPayload;
+        }
+
+        const { contentType } = determineExperienceContentType(nextPayload);
+        if (contentType !== 'sprint') {
+            return nextPayload;
+        }
+
+        const prevVerNum = Math.max(1, Number(previousPersisted.versionNumber || 1));
+        const resultPayload = { ...nextPayload };
+
+        // Prevent stale client state (e.g. from settings modal) from lowering existing versionNumber
+        if (resultPayload.versionNumber === undefined || Number(resultPayload.versionNumber) < prevVerNum) {
+            resultPayload.versionNumber = prevVerNum;
+        }
+        if (!resultPayload.versionTimeline && Array.isArray(previousPersisted.versionTimeline)) {
+            resultPayload.versionTimeline = previousPersisted.versionTimeline;
+        }
+        if (resultPayload.archivedVersionsCount === undefined && previousPersisted.archivedVersionsCount !== undefined) {
+            resultPayload.archivedVersionsCount = previousPersisted.archivedVersionsCount;
+        }
+        if (!resultPayload.versionUpdatedAt && previousPersisted.versionUpdatedAt) {
+            resultPayload.versionUpdatedAt = previousPersisted.versionUpdatedAt;
+        }
+
+        const hasCurriculumPayload = Array.isArray(resultPayload.dailyContent) && resultPayload.dailyContent.length > 0;
+        if (!hasCurriculumPayload) {
+            return resultPayload;
+        }
+
+        const prevSummary = getSprintActionStepSummary(previousPersisted);
+        const nextSummary = getSprintActionStepSummary(resultPayload);
+        const now = new Date().toISOString();
+
+        if (!hasActionStepCountChanged(prevSummary, nextSummary)) {
+            // Keep current version snapshot in sync if this sprint already has version history
+            if (Array.isArray(resultPayload.versionTimeline) && resultPayload.versionTimeline.length > 0) {
+                const currentVer = Math.max(1, Number(resultPayload.versionNumber || prevVerNum));
+                const existingEntry = resultPayload.versionTimeline.find((e: SprintVersionSummary) => e.versionNumber === currentVer);
+                const snap = sprintService._buildVersionSnapshotPayload(
+                    { ...resultPayload, id: sprintId },
+                    currentVer,
+                    {
+                        createdAt: existingEntry?.createdAt || resultPayload.versionUpdatedAt || resultPayload.updatedAt || now,
+                        changeReason: existingEntry?.changeReason,
+                        stepDelta: existingEntry?.stepDelta
+                    }
+                );
+                await sprintService._saveVersionSnapshot(sprintId, snap, resultPayload).catch(() => {});
+            }
+            return resultPayload;
+        }
+
+        const enrollments = await sprintService.getDirectEnrollmentsForSprint(sprintId);
+        if (!enrollments || enrollments.length === 0) {
+            // No participants have started or completed this sprint yet
+            if (prevVerNum > 1 && Array.isArray(resultPayload.versionTimeline)) {
+                const updatedSnap = sprintService._buildVersionSnapshotPayload(
+                    { ...resultPayload, id: sprintId },
+                    prevVerNum,
+                    { createdAt: now }
+                );
+                await sprintService._saveVersionSnapshot(sprintId, updatedSnap, resultPayload).catch(() => {});
+            }
+            return resultPayload;
+        }
+
+        // Build baseline timeline
+        const rawTimeline: SprintVersionSummary[] = Array.isArray(previousPersisted.versionTimeline) && previousPersisted.versionTimeline.length > 0
+            ? previousPersisted.versionTimeline.map((entry: SprintVersionSummary) => ({ ...entry }))
+            : [
+                {
+                    versionNumber: 1,
+                    versionId: 'v1',
+                    actionStepCount: prevSummary.totalSteps,
+                    perMoveStepCounts: prevSummary.perMoveSteps,
+                    createdAt: previousPersisted.versionUpdatedAt || previousPersisted.createdAt || previousPersisted.updatedAt || now,
+                    isCurrent: prevVerNum === 1,
+                    changeReason: 'original',
+                    stepDelta: 0
+                }
+            ];
+
+        rawTimeline.sort((a, b) => a.versionNumber - b.versionNumber);
+
+        const hasUsersOnPrevVersion =
+            prevVerNum === 1 ||
+            enrollments.some((e) =>
+                Number(e.sprintVersionNumber) === prevVerNum ||
+                resolveVersionNumberForEnrollment(e, previousPersisted) === prevVerNum
+            );
+
+        if (hasUsersOnPrevVersion) {
+            // Archive the prior live version cleanly and bump to a new live version
+            const prevTimelineEntry = rawTimeline.find(t => t.versionNumber === prevVerNum);
+            const prevCreatedAt = prevTimelineEntry?.createdAt || previousPersisted.versionUpdatedAt || previousPersisted.createdAt || now;
+            const archivedSnapshot = sprintService._buildVersionSnapshotPayload(
+                { ...previousPersisted, id: sprintId },
+                prevVerNum,
+                {
+                    createdAt: prevCreatedAt,
+                    archivedAt: now,
+                    changeReason: prevTimelineEntry?.changeReason || (prevVerNum === 1 ? 'original' : 'steps_changed'),
+                    stepDelta: prevTimelineEntry?.stepDelta ?? 0
+                }
+            );
+            await sprintService._saveVersionSnapshot(sprintId, archivedSnapshot, previousPersisted);
+
+            const newVerNum = prevVerNum + 1;
+            const stepDelta = nextSummary.totalSteps - prevSummary.totalSteps;
+            const changeReason: SprintVersionSummary['changeReason'] =
+                stepDelta > 0 ? 'steps_increased' : stepDelta < 0 ? 'steps_decreased' : 'steps_changed';
+
+            const updatedTimeline: SprintVersionSummary[] = rawTimeline.map((entry) => ({
+                ...entry,
+                isCurrent: false,
+                ...(entry.versionNumber === prevVerNum ? { archivedAt: entry.archivedAt || now } : {})
+            }));
+
+            if (!updatedTimeline.some(t => t.versionNumber === prevVerNum)) {
+                updatedTimeline.push({
+                    versionNumber: prevVerNum,
+                    versionId: `v${prevVerNum}`,
+                    actionStepCount: prevSummary.totalSteps,
+                    perMoveStepCounts: prevSummary.perMoveSteps,
+                    createdAt: prevCreatedAt,
+                    archivedAt: now,
+                    isCurrent: false,
+                    changeReason: prevVerNum === 1 ? 'original' : 'steps_changed',
+                    stepDelta: 0
+                });
+            }
+
+            updatedTimeline.push({
+                versionNumber: newVerNum,
+                versionId: `v${newVerNum}`,
+                actionStepCount: nextSummary.totalSteps,
+                perMoveStepCounts: nextSummary.perMoveSteps,
+                createdAt: now,
+                isCurrent: true,
+                changeReason,
+                stepDelta
+            });
+            updatedTimeline.sort((a, b) => a.versionNumber - b.versionNumber);
+
+            const newSnapshot = sprintService._buildVersionSnapshotPayload(
+                { ...resultPayload, id: sprintId, versionNumber: newVerNum },
+                newVerNum,
+                {
+                    createdAt: now,
+                    changeReason,
+                    stepDelta
+                }
+            );
+            await sprintService._saveVersionSnapshot(sprintId, newSnapshot, resultPayload);
+
+            // Backfill unversioned existing enrollments so their resolved version is locked in Firestore
+            Promise.all(
+                enrollments.map(async (enr) => {
+                    if (enr.sprintVersionNumber) return;
+                    const uid = enr.user_id || (enr.id?.startsWith('enrollment_') ? enr.id.split('_')[1] : '');
+                    if (!uid || !enr.id) return;
+                    const matchedVer = resolveVersionNumberForEnrollment(enr, previousPersisted);
+                    const matchedEntry = updatedTimeline.find(t => t.versionNumber === matchedVer);
+                    await updateDoc(doc(db, 'users', uid, 'enrollments', enr.id), sanitizeData({
+                        sprintVersionNumber: matchedVer,
+                        sprintVersionId: `v${matchedVer}`,
+                        sprintActionStepCount: matchedEntry?.actionStepCount || prevSummary.totalSteps
+                    })).catch(() => {});
+                })
+            ).catch(() => {});
+
+            resultPayload.versionNumber = newVerNum;
+            resultPayload.versionUpdatedAt = now;
+            resultPayload.archivedVersionsCount = newVerNum - 1;
+            resultPayload.versionTimeline = updatedTimeline;
+        } else {
+            // Prior bumped version had zero participants yet -> update it in place cleanly
+            const prevIdx = rawTimeline.findIndex(t => t.versionNumber === prevVerNum);
+            const baselineSteps = prevIdx > 0 ? rawTimeline[prevIdx - 1].actionStepCount : prevSummary.totalSteps;
+            const stepDelta = nextSummary.totalSteps - baselineSteps;
+            const changeReason: SprintVersionSummary['changeReason'] =
+                stepDelta > 0 ? 'steps_increased' : stepDelta < 0 ? 'steps_decreased' : 'steps_changed';
+
+            if (prevIdx >= 0) {
+                rawTimeline[prevIdx] = {
+                    ...rawTimeline[prevIdx],
+                    actionStepCount: nextSummary.totalSteps,
+                    perMoveStepCounts: nextSummary.perMoveSteps,
+                    createdAt: now,
+                    isCurrent: true,
+                    changeReason,
+                    stepDelta
+                };
+            }
+
+            const updatedSnap = sprintService._buildVersionSnapshotPayload(
+                { ...resultPayload, id: sprintId, versionNumber: prevVerNum },
+                prevVerNum,
+                {
+                    createdAt: now,
+                    changeReason,
+                    stepDelta
+                }
+            );
+            await sprintService._saveVersionSnapshot(sprintId, updatedSnap, resultPayload);
+
+            resultPayload.versionNumber = prevVerNum;
+            resultPayload.versionUpdatedAt = now;
+            resultPayload.archivedVersionsCount = Math.max(0, prevVerNum - 1);
+            resultPayload.versionTimeline = rawTimeline;
+        }
+
+        cachedPublishedSprints = null;
+        cachedAdminSprints = null;
+        cachedAdminCoachSprints = null;
+        cachedCoachSprintsMap.clear();
+        cachedAllEnrollments = null;
+
+        return resultPayload;
+    },
+
+    updateSprint: async (sprintId: string, data: Partial<Sprint>, isDirect: boolean = false): Promise<Sprint> => {
+        try {
+            const shouldLoadFresh = data.dailyContent !== undefined || data.duration !== undefined;
+            let existingDetails: any = shouldLoadFresh ? null : sprintCache[sprintId];
             if (!existingDetails) {
-                existingDetails = await sprintService.getSprintById(sprintId, false);
+                existingDetails = await sprintService.getSprintById(sprintId, shouldLoadFresh);
             }
             if (!existingDetails) {
                 existingDetails = {};
@@ -2568,7 +3016,10 @@ export const sprintService = {
             }
             
             // Construct the merged data to write back to subcollections
-            const mergedSub = { ...existingDetails, ...data, updatedAt: new Date().toISOString() };
+            let mergedSub = { ...existingDetails, ...data, id: sprintId, updatedAt: new Date().toISOString() };
+
+            // Auto-version if action step count changed and participants exist
+            mergedSub = await sprintService._applyAutoVersioningIfNeeded(sprintId, existingDetails, mergedSub);
             
             // Synchronously update in-memory cache and localStorage for zero-latency local availability
             sprintCache[sprintId] = mergedSub;
@@ -2577,6 +3028,7 @@ export const sprintService = {
             } catch (e) {}
 
             await sprintService._writeSubcollections(sprintId, mergedSub);
+            return mergedSub as Sprint;
         } catch (e) {
             console.error("Failed to sync subcollections in updateSprint", e);
             throw e;
@@ -2654,12 +3106,12 @@ export const sprintService = {
         }
     },
 
-    approveSprint: async (sprintId: string, data?: Partial<Sprint>) => {
+    approveSprint: async (sprintId: string, data?: Partial<Sprint>): Promise<Sprint> => {
         try {
             let existingDetails: any = await sprintService.getSprintById(sprintId, true);
             if (!existingDetails) existingDetails = {};
 
-            const finalData = { 
+            let finalData = { 
                 ...existingDetails, 
                 ...(data || {}), 
                 id: sprintId, 
@@ -2671,12 +3123,16 @@ export const sprintService = {
                 delete (finalData as any).pendingChanges;
             }
 
+            // Auto-version if pending/approved edit changes action step count with active/completed users
+            finalData = await sprintService._applyAutoVersioningIfNeeded(sprintId, existingDetails, finalData);
+
             await sprintService._writeSubcollections(sprintId, finalData);
 
             sprintCache[sprintId] = finalData as Sprint;
             try {
                 localStorage.setItem(`vectorise_sprint_cache_${sprintId}`, safeJSONStringify(finalData));
             } catch (e) {}
+            return finalData as Sprint;
         } catch (e) {
             console.error("Failed to sync subcollections in approveSprint", e);
             throw e;

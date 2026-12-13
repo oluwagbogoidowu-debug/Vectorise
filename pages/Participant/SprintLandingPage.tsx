@@ -22,6 +22,7 @@ import { ClaimCoinQuickDrawer } from '../../components/ClaimCoinQuickDrawer';
 import { ComingSoonLaunchSection, LaunchActionModals } from '../../components/ComingSoonLaunchSection';
 import { useLaunchActions } from '../../hooks/useLaunchActions';
 import { applyEntityOgMeta } from '../../utils/seoMeta';
+import { resolveVersionNumberForEnrollment } from '../../src/utils/sprintVersionUtils';
 
 import { Calendar, Zap, CheckCircle2, Clock, ArrowRight, Share2, X, Bell, TicketCheck } from 'lucide-react';
 
@@ -319,16 +320,29 @@ const SprintLandingPage: React.FC = () => {
         );
     }, [user, userEnrollments]);
 
+    const matchingEnrollment = useMemo(() => {
+        if (!user || !sprint) return null;
+        return userEnrollments.find(e => e.sprint_id === sprint.id) || null;
+    }, [user, sprint, userEnrollments]);
+
+    const hasNewerVersionAvailable = useMemo(() => {
+        if (!matchingEnrollment || !sprint || matchingEnrollment.status !== 'completed') return false;
+        const completedVer = resolveVersionNumberForEnrollment(matchingEnrollment, sprint);
+        const liveVer = Math.max(1, Number(sprint.versionNumber || 1));
+        return liveVer > completedVer;
+    }, [matchingEnrollment, sprint]);
+
     const enrollmentStatus = useMemo(() => {
         if (!user || !sprint) return 'none';
-        const enrollment = userEnrollments.find(e => e.sprint_id === sprint.id);
-        if (enrollment) {
-            return enrollment.status === 'active' ? 'active' : 'completed';
+        if (matchingEnrollment) {
+            if (matchingEnrollment.status === 'active') return 'active';
+            if (matchingEnrollment.status === 'queued') return 'queued';
+            return 'completed';
         }
         const p = user as Participant;
         if (p.savedSprintIds?.includes(sprint.id)) return 'queued';
         return 'none';
-    }, [user, sprint, userEnrollments]);
+    }, [user, sprint, matchingEnrollment]);
 
     const activeEnrollmentId = useMemo(() => {
         if (!sprint) return null;
@@ -948,7 +962,7 @@ const SprintLandingPage: React.FC = () => {
             </div>
 
             {/* Fixed Bottom CTA Bar for Viewport */}
-            {(enrollmentStatus === 'none' || isFromEditPreview) && !showCommitmentSheet && (
+            {(enrollmentStatus === 'none' || hasNewerVersionAvailable || isFromEditPreview) && !showCommitmentSheet && (
                 <div className="fixed bottom-0 left-0 right-0 px-4 py-3 sm:py-3.5 bg-white/95 backdrop-blur-md border-t border-gray-100 z-50 shadow-[0_-10px_25px_rgba(0,0,0,0.08)]">
                     {isComingSoonSprint ? (
                         <div className="max-w-screen-lg mx-auto space-y-2">
@@ -1024,7 +1038,7 @@ const SprintLandingPage: React.FC = () => {
                                     : 'bg-gray-100 text-gray-400 shadow-none disabled:opacity-100 cursor-not-allowed'
                             }`}
                         >
-                            {isCheckingEmail ? 'Opening Move 1...' : 'Start for free'}
+                            {isCheckingEmail ? 'Opening Move 1...' : hasNewerVersionAvailable ? `Start Updated Version (v${Math.max(1, Number(sprint?.versionNumber || 1))})` : 'Start for free'}
                             {!isCheckingEmail && (
                                 <ArrowRight className="w-4 h-4 ml-2 group-hover/btn:translate-x-0.5 transition-transform" />
                             )}
