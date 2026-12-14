@@ -68,8 +68,10 @@ export const boldQuestionSentences = (inputText: string): string => {
             return chunk;
           }
 
-          const cleanCore = core.replace(/\*\*/g, '');
-          return `${leadingWs}**${cleanCore}**`;
+          const coreTrimmedEnd = core.replace(/\s+$/, '');
+          const trailingWs = core.slice(coreTrimmedEnd.length);
+          const cleanCore = coreTrimmedEnd.replace(/\*\*/g, '');
+          return `${leadingWs}**${cleanCore}**${trailingWs}`;
         })
         .join('');
 
@@ -89,8 +91,8 @@ const processListText = (inputText: string): string => {
   const lines = inputText.split("\n");
   const processedLines: string[] = [];
   
-  const bulletRegex = /^([↠•→\-\*\+]|->|=>)\s*(.*)$/;
-  const numRegex = /^(\d+[\.\)])\s*(.*)$/;
+  const bulletRegex = /^(?:([↠•→]|->|=>)\s*|([\-\*\+])\s+)(.*)$/;
+  const numRegex = /^(\d+[\.\)])\s+(.*)$/;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -109,8 +111,8 @@ const processListText = (inputText: string): string => {
     const numMatch = line.match(numRegex);
 
     if (bulletMatch) {
-      const marker = bulletMatch[1];
-      const remaining = bulletMatch[2];
+      const marker = bulletMatch[1] || bulletMatch[2];
+      const remaining = bulletMatch[3];
       let displayMarker = marker;
       if (marker === "->") displayMarker = "→";
       if (marker === "=>") displayMarker = "↠";

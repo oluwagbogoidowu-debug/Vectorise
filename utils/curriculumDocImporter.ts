@@ -61,14 +61,19 @@ function parseInputTypeValue(rawVal: string): {
   pollAdd: boolean;
 } {
   const lower = rawVal.toLowerCase();
-  const pollMultiSelect = /multi[\s-]*select/.test(lower);
+  const pollMultiSelect =
+    /multi(?:ple)?[\s-]*select(?:ion)?/.test(lower) || /\bselect\s+multiple\b/.test(lower);
   const pollArrange = /\barrange\b|\brank\b/.test(lower);
   const pollAdd = /\badd\b/.test(lower);
 
   let inputType: CurriculumStepInputType = 'text';
   if (/\bnone\b|no\s*input|read\s*only/.test(lower)) {
     inputType = 'none';
-  } else if (/\bpoll\b|multiple[\s-]*choice|\bchoices?\b/.test(lower)) {
+  } else if (
+    /\bpoll\b|multiple[\s-]*(?:choice|select(?:ion)?)|multi[\s-]*select(?:ion)?|\bchoices?\b/.test(
+      lower
+    )
+  ) {
     inputType = 'poll';
   } else if (/\btags?\b|tag\s*selection/.test(lower)) {
     inputType = 'tags';
@@ -76,7 +81,9 @@ function parseInputTypeValue(rawVal: string): {
     inputType = 'mark';
   } else if (/\bnote\b/.test(lower) && !/footnote/.test(lower)) {
     inputType = 'note';
-  } else if (/\btext\b|written|freeform/.test(lower)) {
+  } else if (
+    /\btext\b|long[\s-]*text|short[\s-]*text|paragraph|essay|written|freeform/.test(lower)
+  ) {
     inputType = 'text';
   }
 
@@ -537,6 +544,8 @@ export async function extractTextFromDocumentFile(file: File): Promise<string> {
 interface StepBuilder {
   stepNumber: number;
   promptLines: string[];
+  pendingInlineTitle?: string;
+  isFollowUpStep?: boolean;
   footnoteLines: string[];
   hintLines: string[];
   fillLines: string[];
@@ -574,6 +583,8 @@ function createEmptyStep(stepNumber: number): StepBuilder {
   return {
     stepNumber,
     promptLines: [],
+    pendingInlineTitle: undefined,
+    isFollowUpStep: false,
     footnoteLines: [],
     hintLines: [],
     fillLines: [],
@@ -641,6 +652,13 @@ export function parseSprintCurriculumText(
 
   const flushStep = () => {
     if (currentMove && currentStep) {
+      if (
+        currentStep.promptLines.every((l) => !l.trim()) &&
+        currentStep.pendingInlineTitle &&
+        /\?\s*$/.test(currentStep.pendingInlineTitle)
+      ) {
+        currentStep.promptLines = [currentStep.pendingInlineTitle];
+      }
       currentMove.steps.push(currentStep);
       currentStep = null;
     }
@@ -778,15 +796,24 @@ export function parseSprintCurriculumText(
       continue;
     }
 
-    // 3. Explicit Step Header ("Action Step 1 ...", "Step 1: ...") OR top-level numbered step ("1. ...", "2. ")
+    // 3. Explicit Step Header ("Action Step 1 ...", "Step 1: ...") OR Follow-up step OR top-level numbered step ("1. ...", "2. ")
     const isInsidePostNoteSection =
       section === 'progressNote' || section === 'bridgeNote' || section === 'completionNote';
     const namedStepMatch = !isInsidePostNoteSection
-      ? clean.match(/^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—]|\s|$)\s*(.*)$/i)
+      ? clean.match(/^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—–]|\s|$)\s*(.*)$/i)
       : null;
+    const followUpMatch =
+      !namedStepMatch &&
+      !isInsidePostNoteSection &&
+      (section === 'steps' || currentStep !== null)
+        ? clean.match(
+            /^follow[\s-]*up(?:\s*(?:question|prompt|step))?(?:\s*[:—–]\s*(.*)|\s+-\s+(.*)|\s*$)/i
+          )
+        : null;
     const isIndentedNestedLine = /^\s{2,}/.test(rawLine);
     const rawNumberedMatch =
       !namedStepMatch &&
+      !followUpMatch &&
       !isIndentedNestedLine &&
       section !== 'insight' &&
       section !== 'progressNote' &&
@@ -804,9 +831,28 @@ export function parseSprintCurriculumText(
         stepSubSection === 'prompt' &&
         currentStep.promptLines.some((l) => l.trim().length > 0) &&
         parsedCandidateNum !== null &&
-        parsedCandidateNum <= currentStep.stepNumber
+        parsedCandidateNum <= currentStep.stepNumber &&
+        !(currentStep.isFollowUpStep && parsedCandidateNum > 1)
     );
     const numberedStepMatch = isSubListInsidePrompt ? null : rawNumberedMatch;
+
+    if (followUpMatch) {
+      const prevStepNumber = currentStep
+        ? currentStep.stepNumber
+        : currentMove?.steps.length || 0;
+      flushStep();
+      if (!currentMove) currentMove = ensureMove(fallbackDay);
+      section = 'steps';
+      const nextStepNum = Math.max((currentMove.steps.length || 0) + 1, prevStepNumber + 1);
+      currentStep = createEmptyStep(nextStepNum);
+      currentStep.isFollowUpStep = true;
+      stepSubSection = 'prompt';
+      const followUpRest = (followUpMatch[1] ?? followUpMatch[2] ?? '').trim();
+      if (followUpRest) {
+        currentStep.promptLines.push(followUpRest);
+      }
+      continue;
+    }
 
     if (namedStepMatch || numberedStepMatch) {
       flushStep();
@@ -820,20 +866,28 @@ export function parseSprintCurriculumText(
       currentStep = createEmptyStep(stepNum);
       stepSubSection = 'prompt';
 
-      // Handle Vectorise DOC export where "Action Step 1  Multiple-Choice Poll" might share one line
+      // Handle Vectorise DOC export where "Action Step 1  •  Multiple-Choice Poll" might share one line
       if (namedStepMatch && rest) {
         const exportedTypeMatch = rest.match(
-          /^(Text Input|Multiple-Choice Poll|Tag Selection|Mark Complete|No Input \(Read Only\)|Note)\s*(.*)$/i
+          /^(?:[•\-—|]\s*)?(Text Input|Multiple-Choice Poll|Tag Selection|Mark Complete|No Input \(Read Only\)|Note)\s*(.*)$/i
         );
         if (exportedTypeMatch) {
           const parsedMeta = parseInputTypeValue(exportedTypeMatch[1]);
           currentStep.inputType = parsedMeta.inputType;
+          currentStep.pollMultiSelect =
+            currentStep.pollMultiSelect || parsedMeta.pollMultiSelect;
           rest = (exportedTypeMatch[2] || '').trim();
         }
       }
 
       if (rest) {
-        currentStep.promptLines.push(rest);
+        if (namedStepMatch) {
+          // Ignore explicit Action Step titles (e.g. "Action Step 3: Understand What You Enjoy Doing");
+          // only fall back to it at flush time if no body prompt lines follow AND it ends with "?".
+          currentStep.pendingInlineTitle = rest;
+        } else {
+          currentStep.promptLines.push(rest);
+        }
       }
       continue;
     }
@@ -882,11 +936,11 @@ export function parseSprintCurriculumText(
         continue;
       }
 
-      // Input Type header: "Input type: None", "Input Type: Poll", etc.
+      // Input Type header: "Input type: None", "Input Type: MULTIPLE SELECTION", "INPUT TYPE: LONG TEXT", etc.
       const inputTypeColonMatch = clean.match(/^input\s*type\s*:\s*(.*)$/i);
       const inputTypeNoColonMatch = !inputTypeColonMatch
         ? clean.match(
-            /^input\s*type\s+(none|text|tags?|poll|mark(?:\s+complete)?|note)(.*)$/i
+            /^input\s*type\s+(none|long[\s-]*text|short[\s-]*text|text|tags?|multiple[\s-]*select(?:ion)?|multi[\s-]*select(?:ion)?|multiple[\s-]*choice|poll|mark(?:\s+complete)?|note)\b(.*)$/i
           )
         : null;
       if (inputTypeColonMatch || inputTypeNoColonMatch) {
@@ -901,7 +955,14 @@ export function parseSprintCurriculumText(
           currentStep.pollArrange = currentStep.pollArrange || parsedType.pollArrange;
           currentStep.pollAdd = currentStep.pollAdd || parsedType.pollAdd;
         }
-        stepSubSection = 'postMeta';
+        if (
+          (currentStep.inputType === 'poll' || currentStep.inputType === 'tags') &&
+          currentStep.promptLines.length > 0
+        ) {
+          stepSubSection = 'pollOptions';
+        } else {
+          stepSubSection = 'postMeta';
+        }
         continue;
       }
 
@@ -948,11 +1009,24 @@ export function parseSprintCurriculumText(
       } else if (stepSubSection === 'askAi') {
         currentStep.askAiLines.push(trimmedRaw);
       } else if (stepSubSection === 'pollOptions') {
-        const optionVal = trimmedRaw.replace(/^[•●\-*□☐]\s*/, '').trim();
+        let optionVal = trimmedRaw.replace(/^[•●\-*□☐]\s*/, '').trim();
+        if (currentMove?.usesNamedSteps) {
+          optionVal = optionVal.replace(/^\d+\s*[.)]\s+/, '').trim();
+        }
         if (optionVal) currentStep.pollOptions.push(optionVal);
       } else if (stepSubSection === 'postMeta') {
-        // If Input Type appeared before the question text, still capture the prompt text!
-        if (currentStep.promptLines.length === 0) {
+        // If Input Type appeared before the question text, still capture the prompt text;
+        // or if this is a bulleted option under a poll/tags input type, capture it as an option.
+        if (
+          (currentStep.inputType === 'poll' || currentStep.inputType === 'tags') &&
+          /^[•●\-*□☐]\s+/.test(trimmedRaw)
+        ) {
+          const optionVal = trimmedRaw.replace(/^[•●\-*□☐]\s*/, '').trim();
+          if (optionVal) {
+            currentStep.pollOptions.push(optionVal);
+            stepSubSection = 'pollOptions';
+          }
+        } else if (currentStep.promptLines.length === 0) {
           currentStep.promptLines.push(trimmedRaw);
         }
       }
