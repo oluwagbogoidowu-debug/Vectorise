@@ -2607,6 +2607,11 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
                 return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
               }
+              if (parsed.addTagActive) {
+                return Array.isArray(parsed.addedTags)
+                  ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
+                  : [];
+              }
               return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
             }
           } catch (e) {}
@@ -6466,6 +6471,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                           isMultiSelect={!!dayContent.taskPollMultiSelect?.[i]}
                                           isArrange={!!dayContent.taskPollArrange?.[i]}
                                           isEditable={!!dayContent.taskPollEditable?.[i]}
+                                          isAddTagEnabled={!!dayContent.taskPollAddTag?.[i]}
                                           isLabelEnabled={!!dayContent.taskPollLabelEnabled?.[i]}
                                           labelOptions={getStepPollLabelOptions(dayContent, i, true)}
                                           isFullBleed={isFullBleed}
@@ -7439,6 +7445,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                     isMultiSelect={!!dayContent?.taskPollMultiSelect?.[0]}
                                     isArrange={!!dayContent?.taskPollArrange?.[0]}
                                     isEditable={!!dayContent?.taskPollEditable?.[0]}
+                                    isAddTagEnabled={!!dayContent?.taskPollAddTag?.[0]}
                                     isLabelEnabled={!!dayContent?.taskPollLabelEnabled?.[0]}
                                     labelOptions={getStepPollLabelOptions(dayContent, 0, true)}
                                     isFullBleed={isFullBleed}

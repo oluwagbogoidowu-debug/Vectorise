@@ -950,6 +950,8 @@ export interface DualInputState {
   text: string;
   optionLabels?: Record<string, string>;
   optionEdits?: Record<string, string>;
+  addTagActive?: boolean;
+  addedTags?: string[];
 }
 
 const cleanPlainStringMap = (raw: any): Record<string, string> => {
@@ -989,12 +991,18 @@ export function parseDualInputState(rawVal?: string | null): DualInputState {
         const text = typeof parsed.text === 'string' ? parsed.text : (typeof parsed.answer === 'string' ? parsed.answer : '');
         const optionLabels = cleanPlainStringMap(parsed.optionLabels);
         const optionEdits = cleanPlainStringMap(parsed.optionEdits);
+        const addTagActive = Boolean(parsed.addTagActive);
+        const addedTags: string[] = Array.isArray(parsed.addedTags)
+          ? Array.from(new Set<string>(parsed.addedTags.map((c: any) => String(c).trim()).filter(Boolean)))
+          : [];
         return {
           choice: choice || (selectedChoices[0] || ''),
           selectedChoices,
           text,
           ...(Object.keys(optionLabels).length > 0 ? { optionLabels } : {}),
-          ...(Object.keys(optionEdits).length > 0 ? { optionEdits } : {})
+          ...(Object.keys(optionEdits).length > 0 ? { optionEdits } : {}),
+          ...(addTagActive ? { addTagActive: true } : {}),
+          ...(addedTags.length > 0 ? { addedTags } : {})
         };
       }
     } catch (e) {}
@@ -1017,16 +1025,22 @@ export function serializeDualInputState(state: {
   text?: string;
   optionLabels?: Record<string, string>;
   optionEdits?: Record<string, string>;
+  addTagActive?: boolean;
+  addedTags?: string[];
 }): string {
   const choice = state.choice || (state.selectedChoices && state.selectedChoices.length > 0 ? state.selectedChoices[0] : '');
   const selectedChoices = state.selectedChoices || (choice ? [choice] : []);
   const text = (state.text !== undefined && state.text !== null) ? state.text : '';
   const optionLabels = cleanPlainStringMap(state.optionLabels);
   const optionEdits = cleanPlainStringMap(state.optionEdits);
+  const addTagActive = Boolean(state.addTagActive);
+  const addedTags = Array.isArray(state.addedTags)
+    ? Array.from(new Set(state.addedTags.map(t => String(t || '').trim()).filter(Boolean)))
+    : [];
   const hasLabels = Object.keys(optionLabels).length > 0;
   const hasEdits = Object.keys(optionEdits).length > 0;
 
-  if (!choice && selectedChoices.length === 0 && !text && !hasLabels && !hasEdits) {
+  if (!choice && selectedChoices.length === 0 && !text && !hasLabels && !hasEdits && !addTagActive && addedTags.length === 0) {
     return '';
   }
 
@@ -1036,7 +1050,9 @@ export function serializeDualInputState(state: {
     selectedChoices,
     text,
     ...(hasLabels ? { optionLabels } : {}),
-    ...(hasEdits ? { optionEdits } : {})
+    ...(hasEdits ? { optionEdits } : {}),
+    ...(addTagActive ? { addTagActive: true } : {}),
+    ...(addedTags.length > 0 ? { addedTags } : {})
   });
 }
 
@@ -1896,6 +1912,11 @@ export function resolveProgressiveStepSelections(
             if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
               return Object.keys(parsed.optionLabels).map(k => String(k).trim()).filter(Boolean);
             }
+            if (parsed.addTagActive) {
+              return Array.isArray(parsed.addedTags)
+                ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
+                : [];
+            }
             return Object.values(parsed).filter((v): v is string => typeof v === 'string').map(s => s.trim()).filter(Boolean);
           }
         } catch (e) {}
@@ -2546,6 +2567,10 @@ export function formatInterpolatedText(
                   items = Object.entries(parsed.optionLabels)
                     .filter(([opt, lbl]) => Boolean(opt && lbl))
                     .map(([opt, lbl]) => `${opt} (${lbl})`);
+                } else if (parsed.addTagActive) {
+                  items = Array.isArray(parsed.addedTags)
+                    ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
+                    : [];
                 } else {
                   items = Object.values(parsed).filter((v): v is string => typeof v === 'string' && Boolean(v));
                 }
@@ -3074,6 +3099,11 @@ export function resolveStepVersionIndex(
             }
             if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
               return Object.keys(parsed.optionLabels).map(s => String(s).trim()).filter(Boolean);
+            }
+            if (parsed.addTagActive) {
+              return Array.isArray(parsed.addedTags)
+                ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
+                : [];
             }
             return Object.values(parsed).filter((v): v is string => typeof v === 'string').map(s => s.trim()).filter(Boolean);
           }

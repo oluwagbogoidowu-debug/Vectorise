@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Pencil, Check, X } from 'lucide-react';
+import { Pencil, Check, X, Tag } from 'lucide-react';
 import { ArrangePollOptions } from './ArrangePollOptions';
+import TagInput from '../../components/TagInput';
 import { parseDualInputState, serializeDualInputState } from '../utils/stepPlaceholderUtils';
 
 export interface PollStepInputProps {
@@ -11,6 +12,7 @@ export interface PollStepInputProps {
   isMultiSelect?: boolean;
   isArrange?: boolean;
   isEditable?: boolean;
+  isAddTagEnabled?: boolean;
   isLabelEnabled?: boolean;
   labelOptions?: string[];
   isFullBleed?: boolean;
@@ -25,6 +27,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   isMultiSelect = false,
   isArrange = false,
   isEditable = false,
+  isAddTagEnabled = false,
   isLabelEnabled = false,
   labelOptions = [],
   isFullBleed = false,
@@ -42,6 +45,8 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   let singleSelected = '';
   let optionLabels: Record<string, string> = {};
   let optionEdits: Record<string, string> = {};
+  let addTagActive = false;
+  let addedTags: string[] = [];
 
   if (typeof rawInput === 'string' && rawInput.trim().startsWith('{')) {
     const dual = parseDualInputState(rawInput);
@@ -51,6 +56,8 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
       : (dual.choice ? [dual.choice] : []);
     optionLabels = dual.optionLabels || {};
     optionEdits = dual.optionEdits || {};
+    addTagActive = Boolean(dual.addTagActive);
+    addedTags = Array.isArray(dual.addedTags) ? dual.addedTags.filter(Boolean) : [];
   } else if (typeof rawInput === 'string' && rawInput.trim().startsWith('[')) {
     try {
       const parsed = JSON.parse(rawInput);
@@ -71,6 +78,8 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   if (isEditable) {
     selectedOpts = [];
     singleSelected = '';
+    addTagActive = false;
+    addedTags = [];
   }
 
   if (isArrange) {
@@ -86,30 +95,69 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
     );
   }
 
-  // Build base list preserving original key + display value
-  const baseItems: { rawOpt: string; displayOpt: string }[] = initialPollOptions
+  // Build configured list preserving original key + display value
+  const configuredItems: { rawOpt: string; displayOpt: string }[] = initialPollOptions
     .filter(Boolean)
     .map(rawOpt => ({
       rawOpt,
       displayOpt: optionEdits[rawOpt] || rawOpt,
     }));
 
-  // Ensure any previously selected option (e.g. AI pick) still appears when selectable
+  // When Add Tag is enabled, the LAST configured poll option acts solely as a trigger
+  // for the Add Tag session and is treated as null and void for selection/storage/receivers.
+  const triggerItem =
+    isAddTagEnabled && !isEditable && !isArrange && configuredItems.length > 0
+      ? configuredItems[configuredItems.length - 1]
+      : null;
+
+  const isTriggerOptionText = (val: string): boolean => {
+    if (!triggerItem || !val) return false;
+    return val === triggerItem.displayOpt || val === triggerItem.rawOpt;
+  };
+
+  if (triggerItem) {
+    if (selectedOpts.some(isTriggerOptionText) || isTriggerOptionText(singleSelected)) {
+      addTagActive = true;
+    }
+    selectedOpts = selectedOpts.filter(o => !isTriggerOptionText(o));
+    if (isTriggerOptionText(singleSelected)) {
+      singleSelected = selectedOpts[0] || '';
+    }
+  }
+
+  const addedTagSet = new Set(addedTags.map(t => t.toLowerCase()));
+  const nonTagSelected = isAddTagEnabled
+    ? selectedOpts.filter(o => !addedTagSet.has(o.toLowerCase()))
+    : selectedOpts;
+
+  const baseItems: { rawOpt: string; displayOpt: string }[] = [...configuredItems];
+
+  // Ensure any previously selected non-tag option (e.g. AI pick) still appears when selectable,
+  // inserted BEFORE the Add-Tag trigger option so the trigger remains the last poll option.
   if (!isEditable) {
     const knownDisplays = new Set(baseItems.map(item => item.displayOpt));
     const knownRaws = new Set(baseItems.map(item => item.rawOpt));
     const extraOpts: string[] = [];
-    if (singleSelected && !knownDisplays.has(singleSelected) && !knownRaws.has(singleSelected)) {
+    const shouldSkipExtra = (opt: string) =>
+      !opt ||
+      knownDisplays.has(opt) ||
+      knownRaws.has(opt) ||
+      isTriggerOptionText(opt) ||
+      (isAddTagEnabled && addedTagSet.has(opt.toLowerCase()));
+
+    if (singleSelected && !shouldSkipExtra(singleSelected)) {
       extraOpts.push(singleSelected);
     }
     selectedOpts.forEach(opt => {
-      if (opt && !knownDisplays.has(opt) && !knownRaws.has(opt) && !extraOpts.includes(opt)) {
+      if (!shouldSkipExtra(opt) && !extraOpts.includes(opt)) {
         extraOpts.push(opt);
       }
     });
-    extraOpts.forEach(ext => {
-      baseItems.push({ rawOpt: ext, displayOpt: optionEdits[ext] || ext });
-    });
+    if (extraOpts.length > 0) {
+      const insertAt = triggerItem ? Math.max(0, baseItems.length - 1) : baseItems.length;
+      const mappedExtras = extraOpts.map(ext => ({ rawOpt: ext, displayOpt: optionEdits[ext] || ext }));
+      baseItems.splice(insertAt, 0, ...mappedExtras);
+    }
   }
 
   if (baseItems.length === 0) {
@@ -121,15 +169,32 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   }
 
   const emitState = (
-    nextSelected: string[],
+    nextNonTagSelected: string[],
     nextLabels: Record<string, string>,
-    nextEdits: Record<string, string>
+    nextEdits: Record<string, string>,
+    nextAddTagActive: boolean = addTagActive,
+    nextAddedTags: string[] = addedTags
   ) => {
-    const cleanSelected = isEditable ? [] : Array.from(new Set(nextSelected.filter(Boolean)));
+    const cleanAdded =
+      isAddTagEnabled && !isEditable
+        ? Array.from(new Set(nextAddedTags.map(t => String(t || '').trim()).filter(Boolean)))
+        : [];
+    const cleanAddTagActive = Boolean(triggerItem && nextAddTagActive);
+
+    const safeNonTag = triggerItem
+      ? nextNonTagSelected.filter(o => o !== triggerItem.displayOpt && o !== triggerItem.rawOpt)
+      : nextNonTagSelected;
+
+    const combinedSelected = cleanAddTagActive
+      ? [...safeNonTag, ...cleanAdded]
+      : safeNonTag;
+
+    const cleanSelected = isEditable ? [] : Array.from(new Set(combinedSelected.filter(Boolean)));
     const hasCustomLabels = Object.keys(nextLabels).length > 0;
     const hasCustomEdits = Object.keys(nextEdits).length > 0;
+    const hasAddTagState = Boolean(triggerItem && (cleanAddTagActive || cleanAdded.length > 0));
 
-    if (!hasCustomLabels && !hasCustomEdits) {
+    if (!hasCustomLabels && !hasCustomEdits && !hasAddTagState) {
       if (isEditable) {
         onChange('');
         return;
@@ -149,27 +214,116 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
         text: '',
         optionLabels: nextLabels,
         optionEdits: nextEdits,
+        addTagActive: cleanAddTagActive,
+        addedTags: cleanAdded,
       })
     );
   };
 
-  const handleToggleOption = (item: { rawOpt: string; displayOpt: string }) => {
+  const handleToggleOption = (item: { rawOpt: string; displayOpt: string }, optIndex: number) => {
     if (disabled || editingIndex !== null || isEditable) return;
+
+    const isLastTrigger = Boolean(
+      triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
+    );
+
+    if (isLastTrigger) {
+      if (isMultiSelect) {
+        const nextActive = !addTagActive;
+        emitState(nonTagSelected, optionLabels, optionEdits, nextActive, nextActive ? addedTags : []);
+      } else {
+        if (addTagActive) {
+          emitState([], optionLabels, optionEdits, false, []);
+        } else {
+          emitState([], optionLabels, optionEdits, true, addedTags);
+        }
+      }
+      return;
+    }
+
     const opt = item.displayOpt;
-    const isAlreadySel = selectedOpts.includes(opt) || (item.rawOpt !== opt && selectedOpts.includes(item.rawOpt));
+    const isAlreadySel =
+      nonTagSelected.includes(opt) ||
+      (item.rawOpt !== opt && nonTagSelected.includes(item.rawOpt));
 
     if (isMultiSelect) {
       const nextSelected = isAlreadySel
-        ? selectedOpts.filter(o => o !== opt && o !== item.rawOpt)
-        : [...selectedOpts, opt];
-      emitState(nextSelected, optionLabels, optionEdits);
+        ? nonTagSelected.filter(o => o !== opt && o !== item.rawOpt)
+        : [...nonTagSelected, opt];
+      emitState(nextSelected, optionLabels, optionEdits, addTagActive, addedTags);
     } else {
       if (isAlreadySel && hasLabels) {
-        emitState([], optionLabels, optionEdits);
+        emitState([], optionLabels, optionEdits, false, []);
       } else {
-        emitState([opt], optionLabels, optionEdits);
+        emitState([opt], optionLabels, optionEdits, false, []);
       }
     }
+  };
+
+  const handleAddedTagsChange = (rawTagsJson: string) => {
+    if (disabled || !triggerItem) return;
+    let parsedTags: string[] = [];
+    if (rawTagsJson) {
+      try {
+        const parsed = JSON.parse(rawTagsJson);
+        if (Array.isArray(parsed)) {
+          parsedTags = parsed.map(t => String(t || '').trim()).filter(Boolean);
+        }
+      } catch (e) {
+        parsedTags = rawTagsJson.split(',').map(t => t.trim()).filter(Boolean);
+      }
+    }
+    emitState(nonTagSelected, optionLabels, optionEdits, true, parsedTags);
+  };
+
+  const renderAddTagSession = () => {
+    if (!triggerItem || !addTagActive) return null;
+    if (disabled) {
+      if (addedTags.length === 0) return null;
+      return (
+        <div className="mt-2.5 p-3 rounded-xl bg-emerald-50/40 border border-primary/20 space-y-2 text-left">
+          <span className="text-[10px] font-black uppercase tracking-widest text-primary flex items-center gap-1.5">
+            <Tag className="w-3 h-3" />
+            <span>Added Tags</span>
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {addedTags.map((tag, idx) => (
+              <span
+                key={idx}
+                className="px-2.5 py-1 rounded-lg bg-primary/10 text-primary text-xs font-bold border border-primary/20"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="mt-2.5 p-3.5 sm:p-4 rounded-2xl bg-emerald-50/40 border border-primary/20 space-y-2.5 animate-fade-in text-left"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className={`${isFullBleed ? 'text-xs' : 'text-[10px]'} font-black uppercase tracking-widest text-primary flex items-center gap-1.5`}>
+            <Tag className={isFullBleed ? 'w-3.5 h-3.5' : 'w-3 h-3'} />
+            <span>Add Your Own Tags</span>
+          </span>
+          {addedTags.length > 0 && (
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+              {addedTags.length} added
+            </span>
+          )}
+        </div>
+        <TagInput
+          value={JSON.stringify(addedTags)}
+          onChange={handleAddedTagsChange}
+          placeholder="Type a tag and press Enter to add..."
+          isFullBleed={isFullBleed}
+        />
+      </div>
+    );
   };
 
   const handleSelectLabel = (displayOpt: string, label: string) => {
@@ -235,27 +389,34 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
   if (baseItems.length > 6 && !isEditable && !hasLabels) {
     if (isMultiSelect) {
       return (
-        <>
+        <div className="w-full">
           <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
             <span>☑️ Select one or more:</span>
           </p>
           <div className="flex flex-wrap gap-2 w-full">
             {baseItems.map((item, optIndex) => {
-              const isSel = selectedOpts.includes(item.displayOpt) || selectedOpts.includes(item.rawOpt);
+              const isLastTrigger = Boolean(
+                triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
+              );
+              const isSel = isLastTrigger
+                ? addTagActive
+                : (nonTagSelected.includes(item.displayOpt) || nonTagSelected.includes(item.rawOpt));
               return (
                 <button
                   key={optIndex}
                   type="button"
                   disabled={disabled}
-                  onClick={() => handleToggleOption(item)}
-                  className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
+                  onClick={() => handleToggleOption(item, optIndex)}
+                  className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border inline-flex items-center gap-1.5 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
                 >
-                  {item.displayOpt}
+                  <span>{item.displayOpt}</span>
+                  {isLastTrigger && <Tag className="w-3 h-3 shrink-0 opacity-80" />}
                 </button>
               );
             })}
           </div>
-        </>
+          {renderAddTagSession()}
+        </div>
       );
     }
 
@@ -263,20 +424,27 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
       <div className="space-y-3 w-full">
         <div className="flex flex-wrap gap-2 w-full">
           {baseItems.map((item, optIndex) => {
-            const isSel = singleSelected === item.displayOpt || singleSelected === item.rawOpt;
+            const isLastTrigger = Boolean(
+              triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
+            );
+            const isSel = isLastTrigger
+              ? addTagActive
+              : (singleSelected === item.displayOpt || singleSelected === item.rawOpt);
             return (
               <button
                 key={optIndex}
                 type="button"
                 disabled={disabled}
-                onClick={() => handleToggleOption(item)}
-                className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
+                onClick={() => handleToggleOption(item, optIndex)}
+                className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border inline-flex items-center gap-1.5 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
               >
-                {item.displayOpt}
+                <span>{item.displayOpt}</span>
+                {isLastTrigger && <Tag className="w-3 h-3 shrink-0 opacity-80" />}
               </button>
             );
           })}
         </div>
+        {renderAddTagSession()}
       </div>
     );
   }
@@ -290,11 +458,16 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
       )}
       <div className="space-y-3 w-full">
         {baseItems.map((item, optIndex) => {
+          const isLastTrigger = Boolean(
+            triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
+          );
           const isSel = isEditable
             ? false
-            : isMultiSelect
-              ? (selectedOpts.includes(item.displayOpt) || selectedOpts.includes(item.rawOpt))
-              : (singleSelected === item.displayOpt || singleSelected === item.rawOpt || selectedOpts.includes(item.displayOpt));
+            : isLastTrigger
+              ? addTagActive
+              : isMultiSelect
+                ? (nonTagSelected.includes(item.displayOpt) || nonTagSelected.includes(item.rawOpt))
+                : (singleSelected === item.displayOpt || singleSelected === item.rawOpt || nonTagSelected.includes(item.displayOpt));
           const isCurrentlyEditing = editingIndex === optIndex;
           const assignedLabel = optionLabels[item.displayOpt] || optionLabels[item.rawOpt] || '';
           const isEditedItem =
@@ -354,7 +527,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                     if (isEditable) {
                       startEditing(e, optIndex, item.displayOpt);
                     } else {
-                      handleToggleOption(item);
+                      handleToggleOption(item, optIndex);
                     }
                   }}
                   onKeyDown={(e) => {
@@ -365,7 +538,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                         setEditingIndex(optIndex);
                         setEditingDraft(item.displayOpt);
                       } else {
-                        handleToggleOption(item);
+                        handleToggleOption(item, optIndex);
                       }
                     }
                   }}
@@ -377,10 +550,16 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                         : 'bg-white border-primary/10 hover:border-primary/30 text-gray-700'
                   }`}
                 >
-                  <span className="min-w-0 break-words flex-1">
-                    {String.fromCharCode(65 + optIndex)}. {item.displayOpt}
+                  <span className="min-w-0 break-words flex-1 inline-flex items-center gap-2 flex-wrap">
+                    <span>{String.fromCharCode(65 + optIndex)}. {item.displayOpt}</span>
+                    {isLastTrigger && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+                        <Tag className="w-2.5 h-2.5" />
+                        <span>Add Tag</span>
+                      </span>
+                    )}
                     {isEditedItem && (
-                      <span className="ml-2 text-[10px] font-semibold text-amber-600 italic">
+                      <span className="text-[10px] font-semibold text-amber-600 italic">
                         (edited)
                       </span>
                     )}
@@ -417,6 +596,9 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Add Tag session shown directly under the last option when selected */}
+              {isLastTrigger && renderAddTagSession()}
 
               {/* Horizontal Classification Labels rendered directly below this poll option */}
               {hasLabels && (

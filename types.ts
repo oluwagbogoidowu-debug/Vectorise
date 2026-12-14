@@ -564,6 +564,7 @@ export interface DailyContent {
   taskPollAdd?: boolean[];
   taskPollArrange?: boolean[];
   taskPollEditable?: boolean[];
+  taskPollAddTag?: boolean[];
   taskPollLabelEnabled?: boolean[];
   taskPollLabelOptions?: string[];
   taskSpread?: boolean[];

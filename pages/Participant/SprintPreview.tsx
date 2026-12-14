@@ -2697,6 +2697,7 @@ const SprintPreview: React.FC = () => {
                                                             isMultiSelect={!!day1Content?.taskPollMultiSelect?.[i]}
                                                             isArrange={!!day1Content?.taskPollArrange?.[i]}
                                                             isEditable={!!day1Content?.taskPollEditable?.[i]}
+                                                            isAddTagEnabled={!!day1Content?.taskPollAddTag?.[i]}
                                                             isLabelEnabled={!!day1Content?.taskPollLabelEnabled?.[i]}
                                                             labelOptions={getStepPollLabelOptions(day1Content, i, true)}
                                                         />

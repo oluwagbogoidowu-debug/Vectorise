@@ -39,6 +39,7 @@ interface ResolvedPreviewCard {
   isMultiSelect: boolean;
   isArrange: boolean;
   isEditable: boolean;
+  isAddTagEnabled: boolean;
   isLabelEnabled: boolean;
   multiTextLabels: string[];
 }
@@ -158,6 +159,7 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
           isMultiSelect: Boolean(dc.taskPollMultiSelect?.[idx]),
           isArrange: Boolean(dc.taskPollArrange?.[idx]),
           isEditable: Boolean(dc.taskPollEditable?.[idx]),
+          isAddTagEnabled: Boolean(dc.taskPollAddTag?.[idx]),
           isLabelEnabled: Boolean(dc.taskPollLabelEnabled?.[idx]),
           multiTextLabels,
         };
@@ -232,6 +234,7 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
             isMultiSelect={card.isMultiSelect}
             isArrange={card.isArrange}
             isEditable={card.isEditable}
+            isAddTagEnabled={card.isAddTagEnabled}
             isLabelEnabled={card.isLabelEnabled}
             labelOptions={card.labelOptions}
             isFullBleed={true}

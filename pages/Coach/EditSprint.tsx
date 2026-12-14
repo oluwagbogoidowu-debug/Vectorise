@@ -805,7 +805,11 @@ const EditSprint: React.FC = () => {
         if (targetDayContent) {
           const type = String(targetDayContent.taskInputTypes?.[targetStepIndex] || '').trim().toLowerCase();
           if (isStepOrSubStepPoll(type) || type === 'tags') {
-            const opts = getAllStepPollOptions(targetDayContent, targetStepIndex);
+            const rawOpts = getAllStepPollOptions(targetDayContent, targetStepIndex);
+            const opts =
+              targetDayContent.taskPollAddTag?.[targetStepIndex] && rawOpts.length > 1
+                ? rawOpts.slice(0, -1)
+                : rawOpts;
             if (opts.length > 0) {
               allTags.push(...opts);
             } else if (type === 'tags') {
@@ -817,7 +821,11 @@ const EditSprint: React.FC = () => {
         // Same-day link!
         const type = String(currentContent.taskInputTypes?.[srcIndex] || '').trim().toLowerCase();
         if (isStepOrSubStepPoll(type) || type === 'tags') {
-          const opts = getAllStepPollOptions(currentContent, srcIndex);
+          const rawOpts = getAllStepPollOptions(currentContent, srcIndex);
+          const opts =
+            currentContent.taskPollAddTag?.[srcIndex] && rawOpts.length > 1
+              ? rawOpts.slice(0, -1)
+              : rawOpts;
           if (opts.length > 0) {
             allTags.push(...opts);
           } else if (type === 'tags') {
@@ -1082,6 +1090,10 @@ const EditSprint: React.FC = () => {
       ? (content as any).taskPollEditable
       : [];
 
+    const safePollAddTag = Array.isArray((content as any).taskPollAddTag)
+      ? (content as any).taskPollAddTag
+      : [];
+
     const safePollLabelEnabled = Array.isArray((content as any).taskPollLabelEnabled)
       ? (content as any).taskPollLabelEnabled
       : [];
@@ -1162,6 +1174,7 @@ const EditSprint: React.FC = () => {
         taskPollArrange: safePollArrange,
         taskPollAdd: safePollAdd,
         taskPollEditable: safePollEditable,
+        taskPollAddTag: safePollAddTag,
         taskPollLabelEnabled: safePollLabelEnabled,
         taskPollLabelOptions: safePollLabelOptions,
         taskSpread: safeSpread,
@@ -2213,6 +2226,31 @@ const EditSprint: React.FC = () => {
     setSaveStatus('idle');
   };
 
+  const handleTogglePollAddTag = (index: number) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        if (existingContentIndex < 0) return prev;
+
+        const updatedDailyContent = [...prev.dailyContent];
+        const currentAddTag = Array.isArray(updatedDailyContent[existingContentIndex].taskPollAddTag)
+            ? [...(updatedDailyContent[existingContentIndex].taskPollAddTag || [])]
+            : [];
+
+        while (currentAddTag.length <= index) {
+            currentAddTag.push(false);
+        }
+        currentAddTag[index] = !currentAddTag[index];
+
+        updatedDailyContent[existingContentIndex] = {
+            ...updatedDailyContent[existingContentIndex],
+            taskPollAddTag: currentAddTag
+        };
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
   const handleTogglePollLabel = (index: number) => {
     setSprint(prev => {
         if (!prev) return null;
@@ -2598,6 +2636,7 @@ const EditSprint: React.FC = () => {
         const currentPollArrange = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollArrange);
         const currentPollAdd = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollAdd);
         const currentPollEditable = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollEditable);
+        const currentPollAddTag = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollAddTag);
         const currentPollLabelEnabled = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollLabelEnabled);
         const currentPollLabelOptions = spliceOptArr(updatedDailyContent[existingContentIndex].taskPollLabelOptions);
         
@@ -2655,6 +2694,7 @@ const EditSprint: React.FC = () => {
               taskPollArrange: currentPollArrange,
               taskPollAdd: currentPollAdd,
               taskPollEditable: currentPollEditable,
+              taskPollAddTag: currentPollAddTag,
               taskPollLabelEnabled: currentPollLabelEnabled,
               taskPollLabelOptions: currentPollLabelOptions
           };
@@ -4198,6 +4238,7 @@ const EditSprint: React.FC = () => {
                         isMultiSelect={!!currentContent.taskPollMultiSelect?.[i]}
                         isArrange={!!currentContent.taskPollArrange?.[i]}
                         isEditable={!!currentContent.taskPollEditable?.[i]}
+                        isAddTagEnabled={!!currentContent.taskPollAddTag?.[i]}
                         isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
                         labelOptions={getStepPollLabelOptions(currentContent, i, true)}
                         isFullBleed={true}
@@ -6868,6 +6909,17 @@ const EditSprint: React.FC = () => {
                                                         <div className="flex items-center gap-2">
                                                             <button
                                                                 type="button"
+                                                                onClick={() => handleTogglePollAddTag(index)}
+                                                                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollAddTag?.[index] ? 'bg-teal-600 justify-end' : 'bg-gray-200 justify-start'}`}
+                                                                title="Add Tag: Selecting the last poll option opens an Add Tag session; the last option is treated as null and void while entered tags become active alongside any other selected options."
+                                                            >
+                                                                <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${currentContent.taskPollAddTag?.[index] ? 'translate-x-4' : 'translate-x-0'}`} />
+                                                            </button>
+                                                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Add Tag</span>
+                                                        </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <button
+                                                                type="button"
                                                                 onClick={() => handleTogglePollLabel(index)}
                                                                 className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${currentContent.taskPollLabelEnabled?.[index] ? 'bg-emerald-600 justify-end' : 'bg-gray-200 justify-start'}`}
                                                                 title="Label: Configure 4 classification labels displayed horizontally below each poll option for participants to classify each choice."
@@ -7544,6 +7596,7 @@ const EditSprint: React.FC = () => {
                                                             isMultiSelect={isMultiSelect}
                                                             isArrange={!!currentContent.taskPollArrange?.[i]}
                                                             isEditable={!!currentContent.taskPollEditable?.[i]}
+                                                            isAddTagEnabled={!!currentContent.taskPollAddTag?.[i]}
                                                             isLabelEnabled={!!currentContent.taskPollLabelEnabled?.[i]}
                                                             labelOptions={getStepPollLabelOptions(currentContent, i, true)}
                                                         />
@@ -7921,6 +7974,7 @@ const EditSprint: React.FC = () => {
                   handleContentChange('taskPollArrange', []);
                   handleContentChange('taskPollAdd', []);
                   handleContentChange('taskPollEditable', []);
+                  handleContentChange('taskPollAddTag', []);
                   handleContentChange('taskPollLabelEnabled', []);
                   handleContentChange('taskPollLabelOptions', []);
                   handleContentChange('taskMultiTextLabels', []);

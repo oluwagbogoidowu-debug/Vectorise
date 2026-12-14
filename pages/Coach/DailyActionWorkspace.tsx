@@ -223,6 +223,7 @@ export default function DailyActionWorkspace({
     const safePollArrange = Array.isArray((content as any).taskPollArrange) ? (content as any).taskPollArrange : [];
     const safePollAdd = Array.isArray((content as any).taskPollAdd) ? (content as any).taskPollAdd : [];
     const safePollEditable = Array.isArray((content as any).taskPollEditable) ? (content as any).taskPollEditable : [];
+    const safePollAddTag = Array.isArray((content as any).taskPollAddTag) ? (content as any).taskPollAddTag : [];
     const safePollLabelEnabled = Array.isArray((content as any).taskPollLabelEnabled) ? (content as any).taskPollLabelEnabled : [];
     const safePollLabelOptions = Array.isArray((content as any).taskPollLabelOptions) ? (content as any).taskPollLabelOptions : [];
     const safeMetadataEnabled = Array.isArray((content as any).taskMetadataEnabled) ? (content as any).taskMetadataEnabled : [];
@@ -247,6 +248,7 @@ export default function DailyActionWorkspace({
         taskPollArrange: safePollArrange,
         taskPollAdd: safePollAdd,
         taskPollEditable: safePollEditable,
+        taskPollAddTag: safePollAddTag,
         taskPollLabelEnabled: safePollLabelEnabled,
         taskPollLabelOptions: safePollLabelOptions,
         taskMetadataEnabled: safeMetadataEnabled,
@@ -362,6 +364,7 @@ export default function DailyActionWorkspace({
         taskPollArrange: spliceArr(dayContent.taskPollArrange),
         taskPollAdd: spliceArr(dayContent.taskPollAdd),
         taskPollEditable: spliceArr(dayContent.taskPollEditable),
+        taskPollAddTag: spliceArr(dayContent.taskPollAddTag),
         taskPollLabelEnabled: spliceArr(dayContent.taskPollLabelEnabled),
         taskPollLabelOptions: spliceArr(dayContent.taskPollLabelOptions),
         taskMetadataEnabled: spliceArr(dayContent.taskMetadataEnabled),
@@ -436,6 +439,7 @@ export default function DailyActionWorkspace({
       dayContent.taskPollArrange = reorderArr(dayContent.taskPollArrange);
       dayContent.taskPollAdd = reorderArr(dayContent.taskPollAdd);
       dayContent.taskPollEditable = reorderArr(dayContent.taskPollEditable);
+      dayContent.taskPollAddTag = reorderArr(dayContent.taskPollAddTag);
       dayContent.taskPollLabelEnabled = reorderArr(dayContent.taskPollLabelEnabled);
       dayContent.taskPollLabelOptions = reorderArr(dayContent.taskPollLabelOptions);
       dayContent.taskMetadataEnabled = reorderArr(dayContent.taskMetadataEnabled);
@@ -826,6 +830,14 @@ export default function DailyActionWorkspace({
     while (editArr.length <= index) editArr.push(false);
     editArr[index] = !editArr[index];
     updateFieldForDay(dayNum, 'taskPollEditable', editArr);
+  };
+
+  const handleTogglePollAddTag = (dayNum: number, index: number) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const addTagArr = [...(dayContent.taskPollAddTag || [])];
+    while (addTagArr.length <= index) addTagArr.push(false);
+    addTagArr[index] = !addTagArr[index];
+    updateFieldForDay(dayNum, 'taskPollAddTag', addTagArr);
   };
 
   const handleTogglePollLabel = (dayNum: number, index: number) => {
@@ -3532,6 +3544,20 @@ export default function DailyActionWorkspace({
                               <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollEditable?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
                             </button>
                             <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Edit</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDay(dayNum);
+                                handleTogglePollAddTag(dayNum, activeIdx);
+                              }}
+                              className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out ${dayContent.taskPollAddTag?.[activeIdx] ? 'bg-teal-600 justify-end' : 'bg-gray-200 justify-start'}`}
+                              title="Add Tag: Selecting the last poll option opens an Add Tag session; the last option is treated as null and void while entered tags become active alongside any other selected options."
+                            >
+                              <span className={`w-4 h-4 rounded-full bg-white shadow-sm transform duration-200 ease-in-out ${dayContent.taskPollAddTag?.[activeIdx] ? 'translate-x-4' : 'translate-x-0'}`} />
+                            </button>
+                            <span className="text-xs font-black text-gray-700 select-none cursor-help whitespace-nowrap">Add Tag</span>
                           </div>
                           <div className="flex items-center gap-2">
                             <button

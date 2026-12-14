@@ -278,6 +278,11 @@ export const CoachParticipants: React.FC = () => {
                         if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
                             return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
                         }
+                        if (parsed.addTagActive) {
+                            return Array.isArray(parsed.addedTags)
+                                ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
+                                : [];
+                        }
                         return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
                     }
                 } catch (e) {}
@@ -1979,7 +1984,7 @@ export const CoachParticipants: React.FC = () => {
                                                                         );
                                                                     }
 
-                                                                    if (Boolean(contentData?.taskPollEditable?.[idx]) || Boolean(contentData?.taskPollLabelEnabled?.[idx]) || answerVal.trim().startsWith('{')) {
+                                                                    if (Boolean(contentData?.taskPollEditable?.[idx]) || Boolean(contentData?.taskPollLabelEnabled?.[idx]) || Boolean(contentData?.taskPollAddTag?.[idx]) || answerVal.trim().startsWith('{')) {
                                                                         return (
                                                                             <PollStepInput
                                                                                 pollOptions={effectivePollOptions}
@@ -1988,6 +1993,7 @@ export const CoachParticipants: React.FC = () => {
                                                                                 isMultiSelect={isMultiSelect}
                                                                                 isArrange={false}
                                                                                 isEditable={Boolean(contentData?.taskPollEditable?.[idx])}
+                                                                                isAddTagEnabled={Boolean(contentData?.taskPollAddTag?.[idx])}
                                                                                 isLabelEnabled={Boolean(contentData?.taskPollLabelEnabled?.[idx])}
                                                                                 labelOptions={getStepPollLabelOptions(contentData, idx, true)}
                                                                                 disabled={true}
