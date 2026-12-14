@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sprint, DailyContent } from '../../types';
-import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon, Upload, RefreshCw, Maximize2 } from 'lucide-react';
+import { Plus, Trash2, X, Sparkles, Layers, Save, CheckCircle2, ArrowLeft, BookOpen, ListFilter, Youtube, ChevronLeft, ChevronRight, Sliders, Tag, Type as TypeIcon, Upload, RefreshCw, Maximize2, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import LocalLogo from '../../components/LocalLogo';
 import CustomSelect from '../../components/CustomSelect';
@@ -219,6 +219,7 @@ export default function DailyActionWorkspace({
     const safeFootnotes = Array.isArray((content as any).taskFootnotes) ? (content as any).taskFootnotes : [];
     const safeThoughts = Array.isArray((content as any).taskThoughts) ? (content as any).taskThoughts : [];
     const safeFills = Array.isArray((content as any).taskFills) ? (content as any).taskFills : [];
+    const safeResearchPrompts = Array.isArray((content as any).taskResearchPrompts) ? (content as any).taskResearchPrompts : [];
     const safePollMultiSelect = Array.isArray((content as any).taskPollMultiSelect) ? (content as any).taskPollMultiSelect : [];
     const safePollArrange = Array.isArray((content as any).taskPollArrange) ? (content as any).taskPollArrange : [];
     const safePollAdd = Array.isArray((content as any).taskPollAdd) ? (content as any).taskPollAdd : [];
@@ -244,6 +245,7 @@ export default function DailyActionWorkspace({
         taskFootnotes: safeFootnotes,
         
         taskFills: safeFills,
+        taskResearchPrompts: safeResearchPrompts,
         taskPollMultiSelect: safePollMultiSelect,
         taskPollArrange: safePollArrange,
         taskPollAdd: safePollAdd,
@@ -290,6 +292,9 @@ export default function DailyActionWorkspace({
       const currentFills = Array.isArray(dayContent.taskFills) ? [...dayContent.taskFills] : [];
       while (currentFills.length < currentPrompts.length) currentFills.push(null as any);
 
+      const currentResearchPrompts = Array.isArray(dayContent.taskResearchPrompts) ? [...dayContent.taskResearchPrompts] : [];
+      while (currentResearchPrompts.length < currentPrompts.length) currentResearchPrompts.push(null as any);
+
       const currentPollLinks = Array.isArray(dayContent.taskPollOptionLinks) ? [...dayContent.taskPollOptionLinks] : [];
       while (currentPollLinks.length < currentPrompts.length) currentPollLinks.push(null as any);
 
@@ -303,6 +308,7 @@ export default function DailyActionWorkspace({
           taskFootnotes: currentFootnotes,
           
           taskFills: currentFills,
+          taskResearchPrompts: currentResearchPrompts,
           taskPollOptionLinks: currentPollLinks
         };
       } else {
@@ -352,7 +358,8 @@ export default function DailyActionWorkspace({
         taskTagNotes: spliceArr(dayContent.taskTagNotes),
         taskTagNoteActive: spliceArr(dayContent.taskTagNoteActive),
         taskFootnotes: spliceArr(dayContent.taskFootnotes),
-        
+        taskFills: spliceArr(dayContent.taskFills),
+        taskResearchPrompts: spliceArr(dayContent.taskResearchPrompts),
         taskVideos: spliceArr(dayContent.taskVideos),
         taskPollOptionLinks: spliceArr(dayContent.taskPollOptionLinks),
         taskMultiTextLabels: spliceArr(dayContent.taskMultiTextLabels),
@@ -425,6 +432,7 @@ export default function DailyActionWorkspace({
       dayContent.taskTagNoteActive = reorderArr(dayContent.taskTagNoteActive);
       dayContent.taskFootnotes = reorderArr(dayContent.taskFootnotes);
       dayContent.taskFills = reorderArr(dayContent.taskFills);
+      dayContent.taskResearchPrompts = reorderArr(dayContent.taskResearchPrompts);
       dayContent.taskVideos = reorderArr(dayContent.taskVideos);
       dayContent.taskPollOptionLinks = reorderArr(dayContent.taskPollOptionLinks);
       dayContent.taskMultiTextLabels = reorderArr(dayContent.taskMultiTextLabels);
@@ -611,6 +619,14 @@ export default function DailyActionWorkspace({
     while (fills.length <= index) fills.push(null as any);
     fills[index] = value as any;
     updateFieldForDay(dayNum, 'taskFills', fills);
+  };
+
+  const handleTaskResearchPromptChange = (dayNum: number, index: number, value: string | null) => {
+    const dayContent = getDailyContentForDay(dayNum);
+    const researchPrompts = [...(dayContent.taskResearchPrompts || [])];
+    while (researchPrompts.length <= index) researchPrompts.push(null as any);
+    researchPrompts[index] = value as any;
+    updateFieldForDay(dayNum, 'taskResearchPrompts', researchPrompts);
   };
 
   const handleTaskVideoChange = (dayNum: number, index: number, value: { url: string; start?: string | number; end?: string | number } | null) => {
@@ -2411,6 +2427,34 @@ export default function DailyActionWorkspace({
                             </button>
 
                             <button 
+                              type="button" 
+                              onClick={() => {
+                                setSelectedDay(dayNum);
+                                const currentResearch = dayContent.taskResearchPrompts?.[activeIdx];
+                                if (currentResearch === undefined || currentResearch === null) {
+                                  handleTaskResearchPromptChange(dayNum, activeIdx, '');
+                                } else {
+                                  handleTaskResearchPromptChange(dayNum, activeIdx, null);
+                                }
+                              }}
+                              className={`flex items-center gap-1.5 pl-3 pr-2 py-1 text-xs font-bold rounded-lg transition-all ${(dayContent.taskResearchPrompts?.[activeIdx] !== undefined && dayContent.taskResearchPrompts?.[activeIdx] !== null) ? 'bg-sky-50 text-sky-700 border border-sky-200 shadow-xs' : 'text-gray-400 hover:text-sky-600 hover:bg-sky-50/50'}`}
+                              title="Research Option: Toggle a Copy Research Prompt button for participants right before their input."
+                            >
+                              {(dayContent.taskResearchPrompts?.[activeIdx] !== undefined && dayContent.taskResearchPrompts?.[activeIdx] !== null) ? (
+                                <>
+                                  <span className="text-[10px] text-sky-500 mr-0.5">●</span>
+                                  <Search size={12} className="text-sky-600" />
+                                  <span>Research</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus size={14} />
+                                  <span>Research</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button 
                               type="button"
                               onClick={() => {
                                 setSelectedDay(dayNum);
@@ -2834,6 +2878,38 @@ export default function DailyActionWorkspace({
                           rows={2} 
                           className={smallEditorInputClasses + " p-3 !py-2.5 w-full border-purple-100 bg-purple-50/20 text-gray-750 font-medium text-sm"} 
                           placeholder="Add custom context/guidance for Ask AI, or leave empty for default AI..." 
+                        />
+                      </div>
+                    )}
+
+                    {/* Task Research Prompt edit input */}
+                    {dayContent.taskResearchPrompts?.[activeIdx] !== undefined && dayContent.taskResearchPrompts?.[activeIdx] !== null && (
+                      <div className="mt-2 animate-fade-in border border-sky-200/80 rounded-2xl p-3 bg-sky-50/20">
+                        <div className="flex justify-between items-center mb-1.5">
+                          <label className="text-[9px] font-black text-sky-700 uppercase tracking-widest px-0.5 flex items-center gap-1.5">
+                            <Search size={11} className="text-sky-600" /> Research Prompt
+                          </label>
+                          <button 
+                            type="button" 
+                            onClick={() => {
+                              setSelectedDay(dayNum);
+                              handleTaskResearchPromptChange(dayNum, activeIdx, null);
+                            }}
+                            className="text-gray-300 hover:text-red-500 transition-colors"
+                            title="Turn off Research for this step"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                        <textarea 
+                          value={typeof dayContent.taskResearchPrompts[activeIdx] === 'string' ? dayContent.taskResearchPrompts[activeIdx] : ''} 
+                          onChange={e => {
+                            setSelectedDay(dayNum);
+                            handleTaskResearchPromptChange(dayNum, activeIdx, e.target.value);
+                          }} 
+                          rows={3} 
+                          className={smallEditorInputClasses + " p-3 !py-2.5 w-full border-sky-200 bg-white text-gray-900 font-medium text-xs"} 
+                          placeholder="Enter research prompt for participants to copy (supports tokens like {Step 1}, {m1 step 2})..." 
                         />
                       </div>
                     )}

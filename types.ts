@@ -559,6 +559,7 @@ export interface DailyContent {
   taskAskAis?: (string | boolean | null | undefined)[];
   taskAskAi?: string[];
   taskFills?: (string | null | undefined)[];
+  taskResearchPrompts?: (string | null | undefined)[];
   taskVideos?: (TaskVideoConfig | null | undefined)[];
   taskPollMultiSelect?: boolean[];
   taskPollAdd?: boolean[];

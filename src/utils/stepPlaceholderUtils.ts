@@ -567,6 +567,10 @@ export function extractAllSaveMetadataFromStep(
     if (typeof rawFill === 'string') textsToScan.push({ text: rawFill });
     else if (Array.isArray(rawFill)) rawFill.forEach((f, fIdx) => textsToScan.push({ text: String(f), fieldIndex: fIdx }));
   }
+  if (Array.isArray(dayContent.taskResearchPrompts) && dayContent.taskResearchPrompts[stepIndex]) {
+    const rawResearch = dayContent.taskResearchPrompts[stepIndex];
+    if (typeof rawResearch === 'string') textsToScan.push({ text: rawResearch });
+  }
   if (Array.isArray(dayContent.taskTagNotes) && dayContent.taskTagNotes[stepIndex]) {
     textsToScan.push({ text: dayContent.taskTagNotes[stepIndex] });
   }
@@ -703,6 +707,10 @@ export function extractRequiredReceiveMetadataFromStep(
     const fill = dayContent.taskFills[stepIndex];
     if (typeof fill === 'string') textsToScan.push(fill);
     else if (Array.isArray(fill)) fill.forEach(f => textsToScan.push(String(f)));
+  }
+  if (Array.isArray(dayContent.taskResearchPrompts) && dayContent.taskResearchPrompts[stepIndex]) {
+    const researchPrompt = dayContent.taskResearchPrompts[stepIndex];
+    if (typeof researchPrompt === 'string') textsToScan.push(researchPrompt);
   }
   if (Array.isArray(dayContent.taskTagNotes) && dayContent.taskTagNotes[stepIndex]) {
     textsToScan.push(String(dayContent.taskTagNotes[stepIndex]));

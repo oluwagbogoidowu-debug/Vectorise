@@ -10,7 +10,7 @@ import { countDayActionSteps } from '../../src/utils/sprintVersionUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { ALL_CATEGORIES } from '../../services/mockData';
 import { OUTCOME_TAGS } from '../../constants/sprintConstants';
-import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, Maximize2, StickyNote, RotateCcw, Download, Upload, FileText, Trophy } from 'lucide-react';
+import { List, Plus, Trash2, Tag, Type as TypeIcon, Clock, Save, Settings, Eye, EyeOff, CheckCircle2, AlertCircle, X, ChevronRight, ChevronLeft, BookOpen, ArrowLeft, ArrowRight, ArrowLeftRight, Layers, Sparkles, HelpCircle, Flame, Coins, Code, Youtube, Video, MoreVertical, Menu, Minimize2, Maximize2, StickyNote, RotateCcw, Download, Upload, FileText, Trophy, Search, Copy, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import SprintCard from '../../components/SprintCard';
@@ -69,7 +69,7 @@ import LocalLogo from '../../components/LocalLogo';
 import { generateMovePDF, generateMoveDOC, generateSprintCurriculumPDF, generateSprintCurriculumDOC } from '../../utils/pdfGenerator';
 import { extractTextFromDocumentFile, parseSprintCurriculumText, mergeParsedCurriculumIntoSprint } from '../../utils/curriculumDocImporter';
 import { resolveSprintPricingTiers } from '../../utils/pricingTiers';
-import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
+import { validateStepPlaceholders, hasAnyInvalidPlaceholdersInContent, formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, togglePlaceholderMode, getHintTokensForContent, getHintTokensForBridgeNote, handlePlusHintClick, insertHintToken, parseHintVersions, serializeHintVersions, resolveTaskHintForUser, resolveStepVersionIndex, parseStepVersions, serializeStepVersions, getStepVersionValue, updateStepVersionValue, isStepOrSubStepPoll, getAllStepPollOptions, getStepPollLabelOptions, METADATA_FIELDS, getMetadataFields, updateMetadataTokenInPrompt, findMetadataSourceStepAcrossSprints,  } from '../../src/utils/stepPlaceholderUtils';
 
 const SUPPORTED_CURRENCIES = ["NGN", "USD", "GHS", "KES"];
 const customPrompt = (window as any).prompt;
@@ -354,6 +354,33 @@ const EditSprint: React.FC = () => {
   const [activeLinkSelectorType, setActiveLinkSelectorType] = useState<'tag' | 'text' | 'poll' | null>(null);
   const [selectedPollTarget, setSelectedPollTarget] = useState<Record<number, number>>({});
   const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
+  const [copiedPreviewResearchIdx, setCopiedPreviewResearchIdx] = useState<number | null>(null);
+  const copyResearchTimerRef = useRef<number | null>(null);
+  const handleCopyPreviewResearch = async (stepIndex: number, promptText: string) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = promptText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    setCopiedPreviewResearchIdx(stepIndex);
+    toast.success('Research prompt copied!');
+    if (copyResearchTimerRef.current) window.clearTimeout(copyResearchTimerRef.current);
+    copyResearchTimerRef.current = window.setTimeout(() => setCopiedPreviewResearchIdx(null), 2000);
+  };
   const [addingCustomOption, setAddingCustomOption] = useState<Record<number, boolean>>({});
   const [expandedStepEarlierDays, setExpandedStepEarlierDays] = useState<Record<number, boolean>>({});
   const [previewInputs, setPreviewInputs] = useState<Record<number, string>>({});
@@ -1070,6 +1097,10 @@ const EditSprint: React.FC = () => {
       ? (content as any).taskFills
       : [];
 
+    const safeResearchPrompts = Array.isArray((content as any).taskResearchPrompts)
+      ? (content as any).taskResearchPrompts
+      : [];
+
     const safeVideos = Array.isArray((content as any).taskVideos)
       ? (content as any).taskVideos
       : [];
@@ -1169,6 +1200,7 @@ const EditSprint: React.FC = () => {
         taskFootnotes: safeFootnotes,
         taskAskAis: safeAskAis,
         taskFills: safeFills,
+        taskResearchPrompts: safeResearchPrompts,
         taskVideos: safeVideos,
         taskPollMultiSelect: safePollMultiSelect,
         taskPollArrange: safePollArrange,
@@ -1408,6 +1440,40 @@ const EditSprint: React.FC = () => {
             taskPrompt: '',
             taskPrompts: ['', '', ''],
             taskFills: currentFills,
+          });
+        }
+        return { ...prev, dailyContent: updatedDailyContent };
+    });
+    setSaveStatus('idle');
+  };
+
+  const handleTaskResearchPromptChange = (index: number, value: string | null) => {
+    setSprint(prev => {
+        if (!prev) return null;
+        const existingContentIndex = Array.isArray(prev.dailyContent) ? prev.dailyContent.findIndex(c => c.day === selectedDay) : -1;
+        let updatedDailyContent = Array.isArray(prev.dailyContent) ? [...prev.dailyContent] : [];
+
+        const currentResearchPrompts = existingContentIndex >= 0
+            ? [...(updatedDailyContent[existingContentIndex].taskResearchPrompts || [])]
+            : [];
+
+        while (currentResearchPrompts.length <= index) {
+            currentResearchPrompts.push(null as any);
+        }
+        currentResearchPrompts[index] = value;
+
+        if (existingContentIndex >= 0) {
+          updatedDailyContent[existingContentIndex] = {
+              ...updatedDailyContent[existingContentIndex],
+              taskResearchPrompts: currentResearchPrompts,
+          };
+        } else {
+          updatedDailyContent.push({
+            day: selectedDay,
+            lessonText: '',
+            taskPrompt: '',
+            taskPrompts: ['', '', ''],
+            taskResearchPrompts: currentResearchPrompts,
           });
         }
         return { ...prev, dailyContent: updatedDailyContent };
@@ -2416,6 +2482,10 @@ const EditSprint: React.FC = () => {
             ? [...(updatedDailyContent[existingContentIndex].taskFills || [])]
             : [];
 
+        let currentResearchPrompts = existingContentIndex >= 0
+            ? [...(updatedDailyContent[existingContentIndex].taskResearchPrompts || [])]
+            : [];
+
         let currentVideos = existingContentIndex >= 0
             ? [...(updatedDailyContent[existingContentIndex].taskVideos || [])]
             : [];
@@ -2451,6 +2521,7 @@ const EditSprint: React.FC = () => {
         currentTagNotes.push('{}');
         currentFootnotes.push(null as any);
         currentFills.push(null as any);
+        currentResearchPrompts.push(null as any);
         currentVideos.push(null as any);
         currentMultiTextLabels.push(null as any);
         currentMultiTextSignals.push([]);
@@ -2469,6 +2540,7 @@ const EditSprint: React.FC = () => {
               taskTagNotes: currentTagNotes,
               taskFootnotes: currentFootnotes,
               taskFills: currentFills,
+              taskResearchPrompts: currentResearchPrompts,
               taskVideos: currentVideos,
               taskMultiTextLabels: currentMultiTextLabels,
               taskMultiTextSignals: currentMultiTextSignals,
@@ -2489,6 +2561,7 @@ const EditSprint: React.FC = () => {
             taskTagNotes: currentTagNotes,
             taskFootnotes: currentFootnotes,
             taskFills: currentFills,
+            taskResearchPrompts: currentResearchPrompts,
             taskVideos: currentVideos,
             taskMultiTextLabels: currentMultiTextLabels,
             taskMultiTextSignals: currentMultiTextSignals,
@@ -2547,6 +2620,10 @@ const EditSprint: React.FC = () => {
             ? [...(updatedDailyContent[existingContentIndex].taskFills || [])]
             : [];
 
+        let currentResearchPrompts = existingContentIndex >= 0
+            ? [...(updatedDailyContent[existingContentIndex].taskResearchPrompts || [])]
+            : [];
+
         let currentVideos = existingContentIndex >= 0
             ? [...(updatedDailyContent[existingContentIndex].taskVideos || [])]
             : [];
@@ -2589,6 +2666,7 @@ const EditSprint: React.FC = () => {
         while (currentTagNotes.length < maxNeeded) currentTagNotes.push('{}');
         while (currentFootnotes.length < maxNeeded) currentFootnotes.push(null as any);
         while (currentFills.length < maxNeeded) currentFills.push(null as any);
+        while (currentResearchPrompts.length < maxNeeded) currentResearchPrompts.push(null as any);
         while (currentVideos.length < maxNeeded) currentVideos.push(null as any);
         while (currentMultiTextLabels.length < maxNeeded) currentMultiTextLabels.push(null as any);
         while (currentMultiTextSignals.length < maxNeeded) currentMultiTextSignals.push([]);
@@ -2618,6 +2696,7 @@ const EditSprint: React.FC = () => {
         currentTagNotes.splice(index, deleteCount);
         currentFootnotes.splice(index, deleteCount);
         currentFills.splice(index, deleteCount);
+        currentResearchPrompts.splice(index, deleteCount);
         currentVideos.splice(index, deleteCount);
         currentMultiTextLabels.splice(index, deleteCount);
         currentMultiTextSignals.splice(index, deleteCount);
@@ -2656,6 +2735,7 @@ const EditSprint: React.FC = () => {
             currentTagNotes.push('{}');
             currentFootnotes.push(null as any);
             currentFills.push(null as any);
+            currentResearchPrompts.push(null as any);
             currentVideos.push(null as any);
             currentMultiTextLabels.push(null as any);
             currentMultiTextSignals.push([]);
@@ -2682,6 +2762,7 @@ const EditSprint: React.FC = () => {
               taskTagNotes: currentTagNotes,
               taskFootnotes: currentFootnotes,
               taskFills: currentFills,
+              taskResearchPrompts: currentResearchPrompts,
               taskVideos: currentVideos,
               taskMultiTextLabels: currentMultiTextLabels,
               taskMultiTextSignals: currentMultiTextSignals,
@@ -2712,6 +2793,7 @@ const EditSprint: React.FC = () => {
             taskTagNotes: currentTagNotes,
             taskFootnotes: currentFootnotes,
             taskFills: currentFills,
+            taskResearchPrompts: currentResearchPrompts,
             taskVideos: currentVideos,
             taskMultiTextLabels: currentMultiTextLabels,
             taskMultiTextSignals: currentMultiTextSignals,
@@ -4566,17 +4648,55 @@ const EditSprint: React.FC = () => {
 
                               {(() => {
                                 const resolvedHint = resolveTaskHintForUser(currentContent.taskHints?.[validIndex], validIndex, currentContent, previewInputs, sprint?.dailyContent);
-                                if (!resolvedHint) return null;
+                                const rawResearch = currentContent.taskResearchPrompts?.[validIndex];
+                                const isResearchEnabled = rawResearch !== undefined && rawResearch !== null;
+                                const versionedResearch = isResearchEnabled
+                                  ? getStepVersionValue(String(rawResearch), resolveStepVersionIndex(validIndex, currentContent, previewInputs, sprint?.dailyContent), '')
+                                  : '';
+                                const resolvedResearchPrompt = versionedResearch
+                                  ? formatInterpolatedText(versionedResearch, currentContent, previewInputs as any, sprint?.dailyContent)
+                                  : '';
+                                const hasCopyableResearch = isResearchEnabled && resolvedResearchPrompt.trim().length > 0;
+                                if (!resolvedHint && !hasCopyableResearch) return null;
                                 return (
                                   <div className="mb-5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setRevealedHints(prev => ({ ...prev, [validIndex]: !prev[validIndex] }))}
-                                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${revealedHints[validIndex] ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5'}`}
-                                    >
-                                      <span>Hint</span>
-                                    </button>
-                                    {revealedHints[validIndex] && (
+                                    <div className="flex items-center justify-between gap-3 w-full">
+                                      {resolvedHint ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => setRevealedHints(prev => ({ ...prev, [validIndex]: !prev[validIndex] }))}
+                                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${revealedHints[validIndex] ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5'}`}
+                                        >
+                                          <span>Hint</span>
+                                        </button>
+                                      ) : (
+                                        <div />
+                                      )}
+                                      {hasCopyableResearch && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopyPreviewResearch(validIndex, resolvedResearchPrompt)}
+                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 ml-auto border shadow-xs ${
+                                            copiedPreviewResearchIdx === validIndex
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                              : 'bg-white text-sky-700 hover:bg-sky-50 border-sky-200'
+                                          }`}
+                                        >
+                                          {copiedPreviewResearchIdx === validIndex ? (
+                                            <>
+                                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                              <span>Copied</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                              <span>Copy Research Prompt</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {resolvedHint && revealedHints[validIndex] && (
                                       <div className="mt-3 p-4 bg-amber-50/50 border border-amber-100/70 rounded-xl text-xs font-medium text-amber-900/90 leading-relaxed italic">
                                         <FormattedText className="text-xs font-medium italic text-amber-900/90" text={resolvedHint} />
                                       </div>
@@ -5849,9 +5969,9 @@ const EditSprint: React.FC = () => {
 
                                                 {/* Bottom Row (Horizontal Line Below): Hint, Footnote, Video + Delete action */}
                                                 <div className="flex items-center justify-between pt-1.5 border-t border-gray-100">
-                                                    <div className="flex items-center gap-2">
+                                                    <div className="flex items-center gap-2 flex-wrap">
                                                         <button 
-                                                            type="button"
+                                                            type="button" 
                                                             onClick={() => {
                                                                 const currentHint = currentContent.taskHints?.[index];
                                                                 if (currentHint === undefined || currentHint === null) {
@@ -5878,7 +5998,7 @@ const EditSprint: React.FC = () => {
                                                         </button>
 
                                                         <button 
-                                                            type="button"
+                                                            type="button" 
                                                             onClick={() => {
                                                                 const currentFootnote = currentContent.taskFootnotes?.[index];
                                                                 if (currentFootnote === undefined || currentFootnote === null) {
@@ -5904,7 +6024,7 @@ const EditSprint: React.FC = () => {
                                                         </button>
 
                                                         <button 
-                                                            type="button"
+                                                            type="button" 
                                                             onClick={() => {
                                                                 const currentAskAi = currentContent.taskAskAis?.[index];
                                                                 if (currentAskAi === undefined || currentAskAi === null) {
@@ -5924,6 +6044,33 @@ const EditSprint: React.FC = () => {
                                                                 <>
                                                                     <Plus size={14} />
                                                                     <span>Ask AI</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+
+                                                        <button 
+                                                            type="button" 
+                                                            onClick={() => {
+                                                                const currentResearch = currentContent.taskResearchPrompts?.[index];
+                                                                if (currentResearch === undefined || currentResearch === null) {
+                                                                    handleTaskResearchPromptChange(index, '');
+                                                                } else {
+                                                                    handleTaskResearchPromptChange(index, null);
+                                                                }
+                                                            }}
+                                                            className={`flex items-center gap-1.5 pl-3 pr-2 py-1 text-xs font-bold rounded-lg transition-all ${(currentContent.taskResearchPrompts?.[index] !== undefined && currentContent.taskResearchPrompts?.[index] !== null) ? 'bg-sky-50 text-sky-700 border border-sky-200 shadow-xs' : 'text-gray-400 hover:text-sky-600 hover:bg-sky-50/50'}`}
+                                                            title="Research Option: Toggle a Copy Research Prompt button for participants right before their input."
+                                                        >
+                                                            {(currentContent.taskResearchPrompts?.[index] !== undefined && currentContent.taskResearchPrompts?.[index] !== null) ? (
+                                                                <>
+                                                                    <span className="text-[10px] text-sky-500 mr-0.5">●</span>
+                                                                    <Search size={12} className="text-sky-600" />
+                                                                    <span>Research</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Plus size={14} />
+                                                                    <span>Research</span>
                                                                 </>
                                                             )}
                                                         </button>
@@ -6300,6 +6447,30 @@ const EditSprint: React.FC = () => {
                                                         rows={2} 
                                                         className={`${baseInputClasses} p-4 py-3 border border-purple-200/80 bg-purple-50/20 text-black`} 
                                                         placeholder="Add custom context/instructions for Ask AI on this step, or leave blank for default guidance..." 
+                                                    />
+                                                </div>
+                                            )}
+                                            {(currentContent.taskResearchPrompts?.[index] !== undefined && currentContent.taskResearchPrompts?.[index] !== null) && (
+                                                <div className="mt-2 animate-fade-in bg-sky-50/30 border border-sky-200/80 rounded-2xl p-3 text-left">
+                                                    <div className="flex justify-between items-center mb-1.5">
+                                                        <label className="text-[9px] font-black text-sky-700 uppercase tracking-widest px-0.5 flex items-center gap-1.5">
+                                                            <Search size={12} className="text-sky-600" /> Research Prompt
+                                                        </label>
+                                                        <button 
+                                                            type="button" 
+                                                            onClick={() => handleTaskResearchPromptChange(index, null)}
+                                                            className="text-gray-400 hover:text-red-500 transition-colors p-0.5 rounded cursor-pointer"
+                                                            title="Turn off Research for this step"
+                                                        >
+                                                            <X size={13} />
+                                                        </button>
+                                                    </div>
+                                                    <textarea 
+                                                        value={typeof currentContent.taskResearchPrompts[index] === 'string' ? currentContent.taskResearchPrompts[index] : ''} 
+                                                        onChange={e => handleTaskResearchPromptChange(index, e.target.value)} 
+                                                        rows={3} 
+                                                        className="w-full px-3 py-2 text-xs bg-white border border-sky-200/90 rounded-xl focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-gray-900 font-medium placeholder:text-gray-400 resize-y transition-all" 
+                                                        placeholder="Enter research prompt for participants to copy (supports tokens like {Step 1}, {m1 step 2})..." 
                                                     />
                                                 </div>
                                             )}
@@ -7544,20 +7715,58 @@ const EditSprint: React.FC = () => {
                                     )}
                                     {(() => {
                                         const resolvedHint = resolveTaskHintForUser(currentContent.taskHints?.[i], i, currentContent, previewInputs, sprint?.dailyContent);
-                                        if (!resolvedHint) return null;
+                                        const rawResearch = currentContent.taskResearchPrompts?.[i];
+                                        const isResearchEnabled = rawResearch !== undefined && rawResearch !== null;
+                                        const versionedResearch = isResearchEnabled
+                                            ? getStepVersionValue(String(rawResearch), resolveStepVersionIndex(i, currentContent, previewInputs, sprint?.dailyContent), '')
+                                            : '';
+                                        const resolvedResearchPrompt = versionedResearch
+                                            ? formatInterpolatedText(versionedResearch, currentContent, previewInputs as any, sprint?.dailyContent)
+                                            : '';
+                                        const hasCopyableResearch = isResearchEnabled && resolvedResearchPrompt.trim().length > 0;
+                                        if (!resolvedHint && !hasCopyableResearch) return null;
                                         return (
                                             <div className="mb-4">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setRevealedHints(prev => ({ ...prev, [i]: !prev[i] }))}
-                                                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase tracking-widest transition-all ${revealedHints[i] ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5'}`}
-                                                >
-                                                    <svg className={`w-2.5 h-2.5 transition-transform duration-300 ${revealedHints[i] ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                    </svg>
-                                                    <span>Hint</span>
-                                                </button>
-                                                {revealedHints[i] && (
+                                                <div className="flex items-center justify-between gap-3 w-full">
+                                                    {resolvedHint ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setRevealedHints(prev => ({ ...prev, [i]: !prev[i] }))}
+                                                            className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase tracking-widest transition-all ${revealedHints[i] ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5'}`}
+                                                        >
+                                                            <svg className={`w-2.5 h-2.5 transition-transform duration-300 ${revealedHints[i] ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                                            </svg>
+                                                            <span>Hint</span>
+                                                        </button>
+                                                    ) : (
+                                                        <div />
+                                                    )}
+                                                    {hasCopyableResearch && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopyPreviewResearch(i, resolvedResearchPrompt)}
+                                                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer active:scale-95 ml-auto border shadow-xs ${
+                                                                copiedPreviewResearchIdx === i
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                    : 'bg-white text-sky-700 hover:bg-sky-50 border-sky-200'
+                                                            }`}
+                                                        >
+                                                            {copiedPreviewResearchIdx === i ? (
+                                                                <>
+                                                                    <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                                                                    <span>Copied</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Copy className="w-3 h-3 text-sky-600 shrink-0" />
+                                                                    <span>Copy Research Prompt</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {resolvedHint && revealedHints[i] && (
                                                     <div className="mt-3 p-3 bg-amber-50/50 border border-amber-100/70 rounded-xl text-[11px] sm:text-xs font-medium text-amber-900/90 animate-fade-in leading-relaxed italic">
                                                         <FormattedText text={resolvedHint} />
                                                     </div>
@@ -7966,6 +8175,9 @@ const EditSprint: React.FC = () => {
                   handleContentChange('taskPrompts', ['', '', '']);
                   handleContentChange('taskInputTypes', ['text', 'text', 'text']);
                   handleContentChange('taskHints', []);
+                  handleContentChange('taskFills', []);
+                  handleContentChange('taskAskAis', []);
+                  handleContentChange('taskResearchPrompts', []);
                   handleContentChange('taskNotes', []);
                   handleContentChange('taskTagNotes', []);
                   handleContentChange('taskTagNoteActive', []);

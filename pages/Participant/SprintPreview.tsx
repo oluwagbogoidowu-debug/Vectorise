@@ -22,7 +22,7 @@ import { userService, safeJSONStringify } from '../../services/userService';
 import PagedSprintDescription from '../../components/PagedSprintDescription';
 import { triggerHaptic, hapticPatterns, getSoundSettings } from '../../utils/haptics';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Eye, EyeOff, Mail, Youtube, Sparkles, ArrowRight, Minimize2 } from 'lucide-react';
+import { X, Eye, EyeOff, Mail, Youtube, Sparkles, ArrowRight, Minimize2, Copy, Check } from 'lucide-react';
 
 import { toast } from 'sonner';
 import ActionStepConfirmModal from '../../components/ActionStepConfirmModal';
@@ -280,6 +280,34 @@ const SprintPreview: React.FC = () => {
     } | null>(null);
     const [previewEnrollment, setPreviewEnrollment] = useState<ParticipantSprint | null>(null);
     const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
+    const [copiedResearchStepIndex, setCopiedResearchStepIndex] = useState<number | null>(null);
+    const copyResearchTimerRef = useRef<number | null>(null);
+    const handleCopyResearchPrompt = async (stepIndex: number, promptText: string) => {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(promptText);
+            } else {
+                throw new Error("Clipboard API unavailable");
+            }
+        } catch {
+            const textarea = document.createElement("textarea");
+            textarea.value = promptText;
+            textarea.style.position = "fixed";
+            textarea.style.opacity = "0";
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand("copy");
+            } finally {
+                document.body.removeChild(textarea);
+            }
+        }
+        triggerHaptic(hapticPatterns.light);
+        setCopiedResearchStepIndex(stepIndex);
+        toast.success("Research prompt copied!");
+        if (copyResearchTimerRef.current) window.clearTimeout(copyResearchTimerRef.current);
+        copyResearchTimerRef.current = window.setTimeout(() => setCopiedResearchStepIndex(null), 2000);
+    };
     const [isInsightExpanded, setIsInsightExpanded] = useState(true);
     const [showBottomCancelConfirm, setShowBottomCancelConfirm] = useState(false);
     const [isSprintOverviewOpen, setIsSprintOverviewOpen] = useState(false);
@@ -2565,44 +2593,87 @@ const SprintPreview: React.FC = () => {
                                         </div>
                                     )}
 
-                                    {resolvedHint && (
-                                        <div className="mb-4">
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    setRevealedHints((prev) => ({
-                                                        ...prev,
-                                                        [i]: !prev[i],
-                                                    }))
-                                                }
-                                                className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-widest transition-all cursor-pointer ${revealedHints[i] ? "bg-amber-100 text-amber-700" : "bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5"}`}
-                                            >
-                                                <svg
-                                                    className={`w-3 h-3 transition-transform duration-300 ${revealedHints[i] ? "rotate-180" : ""}`}
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                    stroke="currentColor"
-                                                >
-                                                    <path
-                                                        strokeLinecap="round"
-                                                        strokeLinejoin="round"
-                                                        strokeWidth={3}
-                                                        d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                                                    />
-                                                </svg>
-                                                <span>Hint</span>
-                                            </button>
+                                    {(() => {
+                                        const rawResearchPrompt = day1Content?.taskResearchPrompts?.[i];
+                                        const isResearchEnabled = rawResearchPrompt !== undefined && rawResearchPrompt !== null;
+                                        const versionedResearchPrompt = isResearchEnabled
+                                            ? getStepVersionValue(String(rawResearchPrompt), stepVerIdx, "")
+                                            : "";
+                                        const resolvedResearchPrompt = versionedResearchPrompt
+                                            ? formatInterpolatedText(versionedResearchPrompt, day1Content, taskInputs, sprint?.dailyContent, undefined, user)
+                                            : "";
+                                        const hasCopyableResearchPrompt = isResearchEnabled && resolvedResearchPrompt.trim().length > 0;
+                                        if (!resolvedHint && !hasCopyableResearchPrompt) return null;
+                                        return (
+                                            <div className="mb-4">
+                                                <div className="flex items-center justify-between gap-3 w-full">
+                                                    {resolvedHint ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setRevealedHints((prev) => ({
+                                                                    ...prev,
+                                                                    [i]: !prev[i],
+                                                                }))
+                                                            }
+                                                            className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-widest transition-all cursor-pointer ${revealedHints[i] ? "bg-amber-100 text-amber-700" : "bg-gray-100 text-gray-400 hover:text-primary hover:bg-primary/5"}`}
+                                                        >
+                                                            <svg
+                                                                className={`w-3 h-3 transition-transform duration-300 ${revealedHints[i] ? "rotate-180" : ""}`}
+                                                                fill="none"
+                                                                viewBox="0 0 24 24"
+                                                                stroke="currentColor"
+                                                            >
+                                                                <path
+                                                                    strokeLinecap="round"
+                                                                    strokeLinejoin="round"
+                                                                    strokeWidth={3}
+                                                                    d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                                                                />
+                                                            </svg>
+                                                            <span>Hint</span>
+                                                        </button>
+                                                    ) : (
+                                                        <div />
+                                                    )}
 
-                                            {revealedHints[i] && (
-                                                <div className="mt-3 p-3 rounded-lg text-xs font-medium bg-amber-50/50 border border-amber-100/70 text-amber-900/90 animate-fade-in leading-relaxed italic">
-                                                    <FormattedText
-                                                        className="text-xs font-medium italic text-amber-900/90"
-                                                        text={resolvedHint}
-                                                    />
+                                                    {hasCopyableResearchPrompt && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopyResearchPrompt(i, resolvedResearchPrompt)}
+                                                            className={`inline-flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer active:scale-95 ml-auto px-2.5 py-1 rounded-lg border shadow-xs ${
+                                                                copiedResearchStepIndex === i
+                                                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                                    : "text-sky-700 hover:text-sky-800 hover:bg-sky-50 border-sky-200/70 bg-white/90"
+                                                            }`}
+                                                            title="Copy Research Prompt"
+                                                        >
+                                                            {copiedResearchStepIndex === i ? (
+                                                                <>
+                                                                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                                                    <span>Copied</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Copy className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                                                    <span>Copy Research Prompt</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    )}
                                                 </div>
-                                            )}
-                                        </div>
-                                    )}
+
+                                                {resolvedHint && revealedHints[i] && (
+                                                    <div className="mt-3 p-3 rounded-lg text-xs font-medium bg-amber-50/50 border border-amber-100/70 text-amber-900/90 animate-fade-in leading-relaxed italic">
+                                                        <FormattedText
+                                                            className="text-xs font-medium italic text-amber-900/90"
+                                                            text={resolvedHint}
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
 
                                     {!isDayCompleted && (
                                         effectiveInputType === "tags" ? (

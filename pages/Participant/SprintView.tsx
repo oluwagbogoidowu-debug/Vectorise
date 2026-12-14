@@ -46,7 +46,7 @@ import { FullBleedProgressNoteSlide } from "../../components/FullBleedProgressNo
 
 import SprintCard from "../../components/SprintCard";
 import { PushToggle } from "../../components/PushToggle";
-import { BookOpen, Maximize2, Minimize2, Clock, Trash2, Plus, Check, Bell, X, MessageCircle, Menu, MoreVertical, Share2, RotateCcw, Sparkles, Layers, ArrowLeft, ArrowRight, CheckCircle2, Youtube, StickyNote, Save, Loader2, Lightbulb, ChevronRight, Trophy } from "lucide-react";
+import { BookOpen, Maximize2, Minimize2, Clock, Trash2, Plus, Check, Bell, X, MessageCircle, Menu, MoreVertical, Share2, RotateCcw, Sparkles, Layers, ArrowLeft, ArrowRight, CheckCircle2, Youtube, StickyNote, Save, Loader2, Lightbulb, ChevronRight, Trophy, Copy } from "lucide-react";
 import ParticipantDrawerMenu from "../../components/ParticipantDrawerMenu";
 import AiResearchModal from "../../components/AiResearchModal";
 import { localNotificationScheduler, SprintReminderConfig } from "../../services/localNotificationScheduler";
@@ -2472,6 +2472,39 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>(
     {},
   );
+  const [copiedResearchStepIndex, setCopiedResearchStepIndex] = useState<number | null>(null);
+  const copyResearchTimerRef = useRef<number | null>(null);
+
+  const handleCopyResearchPrompt = async (stepIndex: number, promptText: string) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        throw new Error("Clipboard API unavailable");
+      }
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = promptText;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    triggerHaptic(hapticPatterns.light);
+    setCopiedResearchStepIndex(stepIndex);
+    toast.success("Research prompt copied!");
+    if (copyResearchTimerRef.current) {
+      window.clearTimeout(copyResearchTimerRef.current);
+    }
+    copyResearchTimerRef.current = window.setTimeout(() => {
+      setCopiedResearchStepIndex(null);
+    }, 2000);
+  };
 
   const [soundEnabled, setSoundEnabled] = useState(() => getSoundSettings());
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
@@ -6282,7 +6315,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                   (dayContent?.taskAskAis?.[i] !== undefined && dayContent?.taskAskAis?.[i] !== null) ||
                                   (dayContent?.taskAskAi?.[i] !== undefined && dayContent?.taskAskAi?.[i] !== null)
                                 );
-                                if (!resolvedHint && !isAskAiEnabled) return null;
+                                const rawResearchPrompt = dayContent?.taskResearchPrompts?.[i];
+                                const isResearchEnabled = rawResearchPrompt !== undefined && rawResearchPrompt !== null;
+                                const researchVersionIdx = resolveStepVersionIndex(i, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress);
+                                const versionedResearchPrompt = isResearchEnabled
+                                  ? getStepVersionValue(String(rawResearchPrompt), researchVersionIdx, "")
+                                  : "";
+                                const resolvedResearchPrompt = versionedResearchPrompt
+                                  ? formatInterpolatedText(versionedResearchPrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)
+                                  : "";
+                                const hasCopyableResearchPrompt = isResearchEnabled && resolvedResearchPrompt.trim().length > 0;
+                                if (!resolvedHint && !isAskAiEnabled && !hasCopyableResearchPrompt) return null;
 
                                 return (
                                   <div className="mb-4">
@@ -6317,18 +6360,45 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         <div />
                                       )}
 
-                                      {/* Ask AI Text Button - Only if coach configured Ask AI for this step */}
-                                      {isAskAiEnabled && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenAiResearch(i)}
-                                          className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 transition-all cursor-pointer active:scale-95 ml-auto px-2.5 py-1 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/50 bg-white/80 dark:bg-zinc-900/80 shadow-xs"
-                                          title="Ask AI"
-                                        >
-                                          <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                                          <span>Ask AI</span>
-                                        </button>
-                                      )}
+                                      <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
+                                        {hasCopyableResearchPrompt && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleCopyResearchPrompt(i, resolvedResearchPrompt)}
+                                            className={`inline-flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer active:scale-95 px-2.5 py-1 rounded-lg border shadow-xs ${
+                                              copiedResearchStepIndex === i
+                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/50"
+                                                : "text-sky-700 dark:text-sky-300 hover:text-sky-800 dark:hover:text-sky-200 hover:bg-sky-50 dark:hover:bg-sky-950/40 border-sky-200/70 dark:border-sky-800/50 bg-white/80 dark:bg-zinc-900/80"
+                                            }`}
+                                            title="Copy Research Prompt"
+                                          >
+                                            {copiedResearchStepIndex === i ? (
+                                              <>
+                                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                <span>Copied</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Copy className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                                <span>Copy Research Prompt</span>
+                                              </>
+                                            )}
+                                          </button>
+                                        )}
+
+                                        {/* Ask AI Text Button - Only if coach configured Ask AI for this step */}
+                                        {isAskAiEnabled && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenAiResearch(i)}
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 transition-all cursor-pointer active:scale-95 px-2.5 py-1 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/50 bg-white/80 dark:bg-zinc-900/80 shadow-xs"
+                                            title="Ask AI"
+                                          >
+                                            <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                                            <span>Ask AI</span>
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
 
                                     {resolvedHint && revealedHints[i] && (
@@ -7289,7 +7359,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                             (dayContent?.taskAskAis?.[0] !== undefined && dayContent?.taskAskAis?.[0] !== null) ||
                             (dayContent?.taskAskAi?.[0] !== undefined && dayContent?.taskAskAi?.[0] !== null)
                           );
-                          if (!resolvedHint && !isAskAiEnabled) return null;
+                          const rawResearchPrompt = dayContent?.taskResearchPrompts?.[0];
+                          const isResearchEnabled = rawResearchPrompt !== undefined && rawResearchPrompt !== null;
+                          const researchVersionIdx = resolveStepVersionIndex(0, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress);
+                          const versionedResearchPrompt = isResearchEnabled
+                            ? getStepVersionValue(String(rawResearchPrompt), researchVersionIdx, "")
+                            : "";
+                          const resolvedResearchPrompt = versionedResearchPrompt
+                            ? formatInterpolatedText(versionedResearchPrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)
+                            : "";
+                          const hasCopyableResearchPrompt = isResearchEnabled && resolvedResearchPrompt.trim().length > 0;
+                          if (!resolvedHint && !isAskAiEnabled && !hasCopyableResearchPrompt) return null;
 
                           return (
                             <div className="mb-4">
@@ -7324,18 +7404,45 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                   <div />
                                 )}
 
-                                {/* Ask AI Text Button - Only if coach configured Ask AI for this step */}
-                                {isAskAiEnabled && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenAiResearch(0)}
-                                    className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 transition-all cursor-pointer active:scale-95 ml-auto px-2.5 py-1 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/50 bg-white/80 dark:bg-zinc-900/80 shadow-xs"
-                                    title="Ask AI"
-                                  >
-                                    <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                                    <span>Ask AI</span>
-                                  </button>
-                                )}
+                                <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
+                                  {hasCopyableResearchPrompt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyResearchPrompt(0, resolvedResearchPrompt)}
+                                      className={`inline-flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer active:scale-95 px-2.5 py-1 rounded-lg border shadow-xs ${
+                                        copiedResearchStepIndex === 0
+                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/50"
+                                          : "text-sky-700 dark:text-sky-300 hover:text-sky-800 dark:hover:text-sky-200 hover:bg-sky-50 dark:hover:bg-sky-950/40 border-sky-200/70 dark:border-sky-800/50 bg-white/80 dark:bg-zinc-900/80"
+                                      }`}
+                                      title="Copy Research Prompt"
+                                    >
+                                      {copiedResearchStepIndex === 0 ? (
+                                        <>
+                                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                          <span>Copied</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                          <span>Copy Research Prompt</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+
+                                  {/* Ask AI Text Button - Only if coach configured Ask AI for this step */}
+                                  {isAskAiEnabled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenAiResearch(0)}
+                                      className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 transition-all cursor-pointer active:scale-95 px-2.5 py-1 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/50 bg-white/80 dark:bg-zinc-900/80 shadow-xs"
+                                      title="Ask AI"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                                      <span>Ask AI</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
 
                               {resolvedHint && revealedHints[0] && (
