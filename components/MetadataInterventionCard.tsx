@@ -131,7 +131,7 @@ export const MetadataInterventionCard: React.FC<MetadataInterventionCardProps> =
 
       {/* Main Prompt */}
       <div className={`text-gray-950 dark:text-white font-black leading-tight ${isFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl'} mb-3`}>
-        <FormattedText text={config.prompt} />
+        <FormattedText boldQuestions text={config.prompt} />
       </div>
 
       {/* Footnote */}

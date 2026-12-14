@@ -342,6 +342,7 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
             <div className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-gray-950 tracking-tight leading-[1.25]">
               <FormattedText
                 bold={true}
+                boldQuestions={true}
                 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-gray-950 leading-[1.25]"
                 text={activeCard.prompt}
               />

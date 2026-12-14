@@ -1280,7 +1280,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
               : "text-lg sm:text-xl md:text-2xl leading-relaxed font-black"
           } ${config.footnote ? "mb-3" : "mb-6"}`}
         >
-          <FormattedText text={config.prompt || config.cleanPrompt || `What is your ${config.fieldLabel}?`} />
+          <FormattedText boldQuestions text={config.prompt || config.cleanPrompt || `What is your ${config.fieldLabel}?`} />
         </div>
 
         {/* Footnote */}
@@ -6258,6 +6258,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
                               <div className={`text-gray-950 leading-tight ${effectiveInputType === "none" ? (activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5]' : 'text-lg sm:text-xl md:text-2xl leading-relaxed') : (activeFullBleed ? 'text-[18px]' : 'text-[18px] leading-relaxed')} ${dayContent?.taskFootnotes?.[i] ? 'mb-3' : 'mb-6'}`}>
                                 <FormattedText
+                                  boldQuestions
                                   className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
                                   text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
                                 />
@@ -7261,6 +7262,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                             <>
                               <div className={`text-gray-950 leading-tight ${activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'} ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
                                 <FormattedText
+                                  boldQuestions
                                   className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
                                   text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
                                 />

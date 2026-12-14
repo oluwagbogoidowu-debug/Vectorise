@@ -1922,6 +1922,7 @@ export const CoachParticipants: React.FC = () => {
                                                     {/* Prompt with High-Contrast Typography */}
                                                     <div className={`text-gray-950 font-black ${effectiveInputType === 'none' ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5]' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'}`}>
                                                         <FormattedText
+                                                            boldQuestions
                                                             className={effectiveInputType === 'none' ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950' : ''}
                                                             text={formattedPrompt}
                                                         />

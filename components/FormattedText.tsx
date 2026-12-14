@@ -7,7 +7,81 @@ interface FormattedTextProps {
   className?: string;
   inline?: boolean;
   bold?: boolean;
+  boldQuestions?: boolean;
 }
+
+export const boldQuestionSentences = (inputText: string): string => {
+  if (!inputText || typeof inputText !== 'string') return '';
+
+  return inputText
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return line;
+
+      // Preserve leading list bullets, numbers, blockquotes, or markdown headings
+      const prefixMatch = line.match(
+        /^(\s*(?:(?:[↠•→\-\*\+]|->|=>|\d+[\.\)]|>+)\s+|#{1,6}\s+))(.*)$/
+      );
+      const linePrefix = prefixMatch ? prefixMatch[1] : '';
+      const body = prefixMatch ? prefixMatch[2] : line;
+
+      if (!body.includes('?')) return line;
+
+      // Protect inline code, markdown links, and raw URLs so query '?' isn't treated as sentence end
+      const placeholders: string[] = [];
+      const protectedBody = body.replace(
+        /(`[^`]*`|\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)]+)/g,
+        (match) => {
+          const token = `\u0000FMTQ${placeholders.length}\u0000`;
+          placeholders.push(match);
+          return token;
+        }
+      );
+
+      if (!protectedBody.includes('?')) return line;
+
+      const sentenceRegex =
+        /(?:[^.!?\n]|[.!?](?!["'”’\)\]\*_~]*(?:\s|$)))+[.!?]*["'”’\)\]\*_~]*|[.!?]+["'”’\)\]\*_~]*/g;
+      const chunks = protectedBody.match(sentenceRegex);
+      if (!chunks) return line;
+
+      const transformed = chunks
+        .map((chunk) => {
+          if (!chunk) return chunk;
+          const leadingMatch = chunk.match(/^(\s*)([\s\S]*)$/);
+          const leadingWs = leadingMatch ? leadingMatch[1] : '';
+          const core = leadingMatch ? leadingMatch[2] : chunk;
+          if (!core) return chunk;
+
+          const strippedTrailing = core.replace(/["'”’\)\]\*_~]+$/g, '');
+          if (!/\?[!]*$/.test(strippedTrailing)) {
+            return chunk;
+          }
+
+          const trimmedCore = core.trim();
+          if (
+            (/^\*\*[\s\S]+\*\*$/.test(trimmedCore) &&
+              !trimmedCore.slice(2, -2).includes('**')) ||
+            (/^__[\s\S]+__$/.test(trimmedCore) &&
+              !trimmedCore.slice(2, -2).includes('__'))
+          ) {
+            return chunk;
+          }
+
+          const cleanCore = core.replace(/\*\*/g, '');
+          return `${leadingWs}**${cleanCore}**`;
+        })
+        .join('');
+
+      const restored = transformed.replace(
+        /\u0000FMTQ(\d+)\u0000/g,
+        (_, idx) => placeholders[Number(idx)] ?? ''
+      );
+
+      return `${linePrefix}${restored}`;
+    })
+    .join('\n');
+};
 
 const processListText = (inputText: string): string => {
   if (!inputText || typeof inputText !== 'string') return "";
@@ -119,12 +193,13 @@ const extractBulletPrefix = (children: any): { bulletChar: string | null; cleane
   return { bulletChar: null, cleaned: children };
 };
 
-const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false, bold = false }) => {
+const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false, bold = false, boldQuestions = false }) => {
   if (!text) return null;
   const safeText = typeof text === 'string' ? text : String(text || '');
   if (!safeText.trim()) return null;
 
-  const processedText = inline ? safeText : processListText(safeText);
+  const formattedInput = boldQuestions ? boldQuestionSentences(safeText) : safeText;
+  const processedText = inline ? formattedInput : processListText(formattedInput);
 
   if (inline) {
     return (

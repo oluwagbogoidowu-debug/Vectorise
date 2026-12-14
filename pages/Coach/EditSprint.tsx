@@ -4514,7 +4514,7 @@ const EditSprint: React.FC = () => {
                               </h2>
 
                               <div className={`text-gray-950 text-xl sm:text-2xl leading-tight ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
-                                <FormattedText text={formatInterpolatedText(effectivePrompt || 'Submit your progress for this step.', currentContent, previewInputs as any, sprint?.dailyContent)} />
+                                <FormattedText boldQuestions text={formatInterpolatedText(effectivePrompt || 'Submit your progress for this step.', currentContent, previewInputs as any, sprint?.dailyContent)} />
                               </div>
 
                               {effectiveFootnote && (
@@ -7483,7 +7483,7 @@ const EditSprint: React.FC = () => {
                                     <SectionHeading>Action Step {i + 1} of {activePrompts.length}</SectionHeading>
 
                                     <div className={`text-gray-950 font-black text-lg sm:text-xl md:text-2xl leading-relaxed ${currentContent.taskFootnotes?.[i] ? 'mb-2' : 'mb-4'}`}>
-                                        <FormattedText text={formatInterpolatedText(prompt || "Submit your progress for this step.", currentContent, {}, sprint?.dailyContent)} />
+                                        <FormattedText boldQuestions text={formatInterpolatedText(prompt || "Submit your progress for this step.", currentContent, {}, sprint?.dailyContent)} />
                                     </div>
                                     {currentContent.taskFootnotes?.[i] && (
                                         <div className="mb-4 text-left text-emerald-600 font-bold text-sm sm:text-base leading-relaxed animate-fade-in">
