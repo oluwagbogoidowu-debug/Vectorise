@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { toast } from 'sonner';
-import { Edit2, Check, X } from 'lucide-react';
+import { Edit2, Check, X, Plus, ClipboardPaste } from 'lucide-react';
 
 export interface TagInputProps {
   value: string;
@@ -300,15 +300,13 @@ export const TagInput: React.FC<TagInputProps> = ({
     }
   };
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    let text = e.clipboardData.getData("text/plain") || e.clipboardData.getData("text") || "";
-    const html = e.clipboardData.getData("text/html");
+  const processPastedContent = (rawText: string, rawHtml = "") => {
+    let text = rawText || "";
 
     // Extract distinct list/block items from HTML clipboard when plain text collapses line breaks
-    if (html && !/\r|\n|\u2028|\u2029/.test(text) && /<(?:li|p|div|tr|h[1-6]|br)\b[^>]*>/i.test(html)) {
+    if (rawHtml && !/\r|\n|\u2028|\u2029/.test(text) && /<(?:li|p|div|tr|h[1-6]|br)\b[^>]*>/i.test(rawHtml)) {
       try {
-        const doc = new DOMParser().parseFromString(html, "text/html");
+        const doc = new DOMParser().parseFromString(rawHtml, "text/html");
         doc.body.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
         const blockEls = doc.body.querySelectorAll("li, p, div, h1, h2, h3, h4, h5, h6, tr");
         if (blockEls.length > 1) {
@@ -364,6 +362,56 @@ export const TagInput: React.FC<TagInputProps> = ({
       if (items.length > 1 && addedCount > 1) {
         toast.success(`Separated into ${addedCount} distinct tags.`);
       }
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData("text/plain") || e.clipboardData.getData("text") || "";
+    const html = e.clipboardData.getData("text/html") || "";
+    processPastedContent(text, html);
+  };
+
+  const handleClipboardButtonClick = async () => {
+    if (tags.length >= maxTags) {
+      toast.error(`You can only add up to ${maxTags} items.`);
+      return;
+    }
+
+    try {
+      let text = "";
+      let html = "";
+
+      if (navigator.clipboard?.readText) {
+        text = await navigator.clipboard.readText();
+      }
+
+      if (!text && navigator.clipboard?.read) {
+        try {
+          const clipboardItems = await navigator.clipboard.read();
+          for (const item of clipboardItems) {
+            if (item.types.includes("text/plain")) {
+              const blob = await item.getType("text/plain");
+              text = await blob.text();
+            }
+            if (item.types.includes("text/html")) {
+              const blob = await item.getType("text/html");
+              html = await blob.text();
+            }
+          }
+        } catch {}
+      }
+
+      if (!text.trim() && !html.trim()) {
+        toast.info("Clipboard is empty.");
+        inputRef.current?.focus();
+        return;
+      }
+
+      processPastedContent(text, html);
+    } catch {
+      toast.error("Clipboard permission needed — press Ctrl+V or Cmd+V inside the box.");
+      inputRef.current?.focus();
     }
   };
 
@@ -479,19 +527,38 @@ export const TagInput: React.FC<TagInputProps> = ({
             onPaste={handlePaste}
             placeholder={tags.length === 0 ? placeholder : "Type and press Enter to add another..."}
             disabled={tags.length >= maxTags}
-            className={`flex-1 min-w-[200px] font-medium text-gray-900 outline-none bg-transparent disabled:opacity-50 placeholder:text-gray-400 ${
+            className={`flex-1 min-w-0 font-medium text-gray-900 outline-none bg-transparent disabled:opacity-50 placeholder:text-gray-400 ${
               isFullBleed ? 'px-2 py-2 text-base sm:text-lg' : 'px-1.5 py-1 text-sm'
             }`}
           />
-          {inputValue.trim() && (
-            <button
-              type="button"
-              onClick={() => addTag(inputValue)}
-              className="px-3 py-1 rounded-xl bg-[#0E7850] hover:bg-[#0b6342] text-white text-xs font-bold transition-all shadow-xs shrink-0 cursor-pointer"
-            >
-              Add
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {tags.length < maxTags && (
+              <button
+                type="button"
+                onClick={handleClipboardButtonClick}
+                className={`${
+                  isFullBleed ? 'p-2 rounded-xl' : 'p-1.5 rounded-lg'
+                } text-gray-500 hover:text-primary hover:bg-primary/5 border border-gray-200/80 hover:border-primary/25 transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+                title="Paste from clipboard"
+                aria-label="Paste from clipboard"
+              >
+                <ClipboardPaste className={isFullBleed ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+              </button>
+            )}
+            {inputValue.trim() && (
+              <button
+                type="button"
+                onClick={() => addTag(inputValue)}
+                className={`${
+                  isFullBleed ? 'p-2 rounded-xl' : 'p-1.5 rounded-lg'
+                } bg-[#0E7850] hover:bg-[#0b6342] text-white transition-all shadow-xs active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+                title="Add tag"
+                aria-label="Add tag"
+              >
+                <Plus className={isFullBleed ? 'w-4 h-4' : 'w-3.5 h-3.5'} strokeWidth={2.5} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
