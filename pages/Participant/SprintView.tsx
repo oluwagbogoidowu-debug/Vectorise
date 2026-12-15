@@ -1338,7 +1338,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
             value={currentText}
             onChange={(newVal) => setPrereqInput((prev) => ({ ...prev, [fKey]: newVal }))}
             onNext={handleFinishPrereq}
-            placeholder="Type one answer at a time and press Enter to add more...."
+            placeholder="One answer at a time, press Enter."
             isFullBleed={isFullBleedMode}
           />
         ) : isPoll ? (
@@ -6632,7 +6632,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                     handleFinishDay();
                                                   }
                                                 }}
-                                                placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                                placeholder="One answer at a time, press Enter."
                                                 isFullBleed={isFullBleed}
                                               />
                                             </div>
@@ -6661,7 +6661,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                             }
                                           }
                                         }}
-                                        placeholder="Type one answer at a time and press Enter to add more...."
+                                        placeholder="One answer at a time, press Enter."
                                         isFullBleed={isFullBleed}
                                       />
                                     </div>
@@ -7791,7 +7791,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                               handleFinishDay();
                                             }
                                           }}
-                                          placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                          placeholder="One answer at a time, press Enter."
                                           isFullBleed={isFullBleed}
                                         />
                                       </div>
@@ -7814,7 +7814,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                     handleFinishDay();
                                   }
                                 }}
-                                placeholder="Type one answer at a time and press Enter to add more...."
+                                placeholder="One answer at a time, press Enter."
                                 isFullBleed={isFullBleed}
                               />
                             )

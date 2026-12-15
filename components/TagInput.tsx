@@ -177,7 +177,7 @@ export const TagInput: React.FC<TagInputProps> = ({
   value,
   onChange,
   maxTags = 10,
-  placeholder = "Type one answer at a time and press Enter to add more....",
+  placeholder = "One answer at a time, press Enter.",
   onNext,
   isFullBleed = false
 }) => {
@@ -525,7 +525,7 @@ export const TagInput: React.FC<TagInputProps> = ({
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={tags.length === 0 ? placeholder : "Type and press Enter to add another..."}
+            placeholder={placeholder}
             disabled={tags.length >= maxTags}
             className={`flex-1 min-w-0 font-medium text-gray-900 outline-none bg-transparent disabled:opacity-50 placeholder:text-gray-400 ${
               isFullBleed ? 'px-2 py-2 text-base sm:text-lg' : 'px-1.5 py-1 text-sm'

@@ -210,7 +210,7 @@ export const WhatComingNextPreviewSlide: React.FC<WhatComingNextPreviewSlideProp
         <div className="relative pointer-events-none select-none opacity-90">
           <div className="w-full px-5 sm:px-6 py-4 sm:py-5 rounded-2xl border-2 border-primary/15 bg-white flex items-center justify-between gap-3 shadow-sm">
             <span className="text-base sm:text-lg font-bold text-gray-400">
-              Type one answer at a time and press Enter to add more...
+              One answer at a time, press Enter.
             </span>
             <div className="w-8 h-8 rounded-xl bg-gray-100 text-gray-500 flex items-center justify-center shrink-0">
               <Lock className="w-4 h-4" />

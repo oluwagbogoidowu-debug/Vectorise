@@ -4377,7 +4377,7 @@ const EditSprint: React.FC = () => {
                                 const next = { ...currentAnswers, [activeTag]: newVal };
                                 setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
                               }}
-                              placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                              placeholder="One answer at a time, press Enter."
                             />
                           </div>
                         </div>
@@ -4388,7 +4388,7 @@ const EditSprint: React.FC = () => {
                         <TagInput
                           value={previewInputs[i] || ''}
                           onChange={(newVal) => setPreviewInputs(prev => ({ ...prev, [i]: newVal }))}
-                          placeholder="Type one answer at a time and press Enter to add more...."
+                          placeholder="One answer at a time, press Enter."
                         />
                       </div>
                     );
@@ -7914,7 +7914,7 @@ const EditSprint: React.FC = () => {
                                                                     const next = { ...currentAnswers, [activeTag]: newVal };
                                                                     setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
                                                                 }}
-                                                                placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                                                placeholder="One answer at a time, press Enter."
                                                             />
                                                         </div>
                                                     </div>

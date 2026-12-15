@@ -2852,7 +2852,7 @@ const SprintPreview: React.FC = () => {
                                                                                 handleCompletePreviewDay();
                                                                             }
                                                                         }}
-                                                                        placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                                                        placeholder="One answer at a time, press Enter."
                                                                     />
                                                                 </div>
                                                             </div>
@@ -2879,7 +2879,7 @@ const SprintPreview: React.FC = () => {
                                                                 }
                                                             }
                                                         }}
-                                                        placeholder="Type one answer at a time and press Enter to add more...."
+                                                        placeholder="One answer at a time, press Enter."
                                                     />
                                                 </div>
                                             )

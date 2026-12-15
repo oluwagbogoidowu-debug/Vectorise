@@ -319,7 +319,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
         <TagInput
           value={JSON.stringify(addedTags)}
           onChange={handleAddedTagsChange}
-          placeholder="Type a tag and press Enter to add..."
+          placeholder="One answer at a time, press Enter."
           isFullBleed={isFullBleed}
         />
       </div>
