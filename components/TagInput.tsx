@@ -176,11 +176,12 @@ export const parsePastedInput = (text: string): { items: string[]; isMultiSenten
 export const TagInput: React.FC<TagInputProps> = ({
   value,
   onChange,
-  maxTags = 10,
+  maxTags,
   placeholder = "One answer at a time, press Enter.",
   onNext,
   isFullBleed = false
 }) => {
+  const effectiveMaxTags = typeof maxTags === 'number' && Number.isFinite(maxTags) ? maxTags : Infinity;
   const [inputValue, setInputValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   
@@ -215,9 +216,9 @@ export const TagInput: React.FC<TagInputProps> = ({
     const cleaned = tag.trim().replace(/^[,\s;]+|[,\s;]+$/g, "");
     if (!cleaned) return;
 
-    if (tags.length >= maxTags) {
-      setError(`Maximum of ${maxTags} items allowed`);
-      toast.error(`You can only add up to ${maxTags} items.`);
+    if (tags.length >= effectiveMaxTags) {
+      setError(`Maximum of ${effectiveMaxTags} items allowed`);
+      toast.error(`You can only add up to ${effectiveMaxTags} items.`);
       return;
     }
 
@@ -337,16 +338,16 @@ export const TagInput: React.FC<TagInputProps> = ({
 
     if (inputValue.trim()) {
       const preTyped = inputValue.trim().replace(/^[,\s;]+|[,\s;]+$/g, "");
-      if (preTyped && currentTags.length < maxTags && !currentTags.some(t => t.toLowerCase() === preTyped.toLowerCase())) {
+      if (preTyped && currentTags.length < effectiveMaxTags && !currentTags.some(t => t.toLowerCase() === preTyped.toLowerCase())) {
         currentTags.push(preTyped);
         addedCount++;
       }
     }
 
     for (const item of items) {
-      if (currentTags.length >= maxTags) {
-        setError(`Maximum of ${maxTags} items allowed. Paste truncated.`);
-        toast.error(`You can only add up to ${maxTags} items.`);
+      if (currentTags.length >= effectiveMaxTags) {
+        setError(`Maximum of ${effectiveMaxTags} items allowed. Paste truncated.`);
+        toast.error(`You can only add up to ${effectiveMaxTags} items.`);
         break;
       }
       if (!currentTags.some(t => t.toLowerCase() === item.toLowerCase())) {
@@ -363,6 +364,7 @@ export const TagInput: React.FC<TagInputProps> = ({
         toast.success(`Separated into ${addedCount} distinct tags.`);
       }
     }
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
@@ -373,8 +375,9 @@ export const TagInput: React.FC<TagInputProps> = ({
   };
 
   const handleClipboardButtonClick = async () => {
-    if (tags.length >= maxTags) {
-      toast.error(`You can only add up to ${maxTags} items.`);
+    if (tags.length >= effectiveMaxTags) {
+      toast.error(`You can only add up to ${effectiveMaxTags} items.`);
+      inputRef.current?.focus();
       return;
     }
 
@@ -526,25 +529,22 @@ export const TagInput: React.FC<TagInputProps> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={placeholder}
-            disabled={tags.length >= maxTags}
-            className={`flex-1 min-w-0 font-medium text-gray-900 outline-none bg-transparent disabled:opacity-50 placeholder:text-gray-400 ${
+            className={`flex-1 min-w-0 font-medium text-gray-900 outline-none bg-transparent placeholder:text-gray-400 ${
               isFullBleed ? 'px-2 py-2 text-base sm:text-lg' : 'px-1.5 py-1 text-sm'
             }`}
           />
           <div className="flex items-center gap-1.5 shrink-0">
-            {tags.length < maxTags && (
-              <button
-                type="button"
-                onClick={handleClipboardButtonClick}
-                className={`${
-                  isFullBleed ? 'p-2 rounded-xl' : 'p-1.5 rounded-lg'
-                } text-gray-500 hover:text-primary hover:bg-primary/5 border border-gray-200/80 hover:border-primary/25 transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
-                title="Paste from clipboard"
-                aria-label="Paste from clipboard"
-              >
-                <ClipboardPaste className={isFullBleed ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleClipboardButtonClick}
+              className={`${
+                isFullBleed ? 'p-2 rounded-xl' : 'p-1.5 rounded-lg'
+              } text-gray-500 hover:text-primary hover:bg-primary/5 border border-gray-200/80 hover:border-primary/25 transition-all active:scale-95 shrink-0 cursor-pointer flex items-center justify-center`}
+              title="Paste from clipboard"
+              aria-label="Paste from clipboard"
+            >
+              <ClipboardPaste className={isFullBleed ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+            </button>
             {inputValue.trim() && (
               <button
                 type="button"
