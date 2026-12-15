@@ -2580,7 +2580,20 @@ export function formatInterpolatedText(
                     ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
                     : [];
                 } else {
-                  items = Object.values(parsed).filter((v): v is string => typeof v === 'string' && Boolean(v));
+                  items = Object.values(parsed).flatMap((v: any) => {
+                    if (Array.isArray(v)) return v.map((x: any) => String(x).trim()).filter(Boolean);
+                    if (typeof v === 'string') {
+                      const t = v.trim();
+                      if (t.startsWith('[') && t.endsWith(']')) {
+                        try {
+                          const arr = JSON.parse(t);
+                          if (Array.isArray(arr)) return arr.map((x: any) => String(x).trim()).filter(Boolean);
+                        } catch (e) {}
+                      }
+                      return t ? [t] : [];
+                    }
+                    return [];
+                  });
                 }
               }
             } else {
@@ -3538,7 +3551,20 @@ export function isStepVisibleForSprint(
             const dual = parseDualInputState(strVal);
             userChoices = dual.selectedChoices.length > 0
               ? dual.selectedChoices
-              : (dual.choice ? [dual.choice] : Object.values(JSON.parse(strVal)).filter((v): v is string => typeof v === 'string'));
+              : (dual.choice ? [dual.choice] : Object.values(JSON.parse(strVal)).flatMap((v: any) => {
+                  if (Array.isArray(v)) return v.map((x: any) => String(x).trim()).filter(Boolean);
+                  if (typeof v === 'string') {
+                    const t = v.trim();
+                    if (t.startsWith('[') && t.endsWith(']')) {
+                      try {
+                        const arr = JSON.parse(t);
+                        if (Array.isArray(arr)) return arr.map((x: any) => String(x).trim()).filter(Boolean);
+                      } catch (e) {}
+                    }
+                    return t ? [t] : [];
+                  }
+                  return [];
+                }));
           } else if (strVal) {
             userChoices = [strVal];
           }

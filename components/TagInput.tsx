@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { toast } from 'sonner';
-import { Edit2, Check, X, Scissors, AlertCircle } from 'lucide-react';
+import { Edit2, Check, X } from 'lucide-react';
 
 export interface TagInputProps {
   value: string;
@@ -14,79 +14,163 @@ export interface TagInputProps {
 // Helper to strip bullet list / numbered list / dash prefixes
 export const cleanListItemPrefix = (line: string): string => {
   return line
-    .replace(/^(\d+[\.\)\-:]|\*|\-|\+|•|–|—|▪|▫|◦|✓|✔)\s*/, '')
+    .replace(/^(?:\(\d+\)|\[\d+\]|\d+[\.\)\-:]\s+|(?:\-|\+)\s+|\*\s*|[•▪▫◦●✓✔▸▹➤➣➢➔→]\s*|[–—]\s+)/, '')
     .trim();
 };
 
 // Check if string contains bullet or numbered list indicators
 export const hasListFormat = (text: string): boolean => {
-  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const lines = text.split(/\r\n|\r|\n|\u2028|\u2029/).map(l => l.trim()).filter(Boolean);
   if (lines.length > 1) return true;
-  // Even in single line, numbered like "1. Apple 2. Orange" or bulleted
-  if (/(?:^|\s)(?:\d+[\.\)]|[•\-\*])\s+/.test(text)) {
+  if (/^\s*(?:\d+[\.\)]|\(\d+\)|[•▪▫◦●✓✔▸▹➤➣→\-])\s+/.test(text)) {
     return true;
   }
   return false;
 };
 
-// Sentence splitter that respects abbreviations / numbers reasonably well
+// Sentence splitter that respects abbreviations / decimals / URLs
 export const splitIntoSentences = (text: string): string[] => {
-  const normalized = text.replace(/\r?\n/g, ' ').trim();
-  // Split on . ! ? followed by space or end of string, avoiding decimals
-  const rawSentences = normalized
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"']|$)/g)
-    .map(s => s.trim())
-    .filter(Boolean);
-  
-  if (rawSentences.length > 0) {
-    return rawSentences;
+  const normalized = text
+    .replace(/\r\n|\r|\n|\u2028|\u2029/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return [];
+
+  const ABBREV_DOT = '__TAG_ABBREV_DOT__';
+  const masked = normalized.replace(
+    /\b(e\.g|i\.e|etc|vs|Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Fig|approx|U\.S|U\.K)\./gi,
+    (match) => match.replace(/\./g, ABBREV_DOT)
+  );
+
+  // Split at sentence-ending punctuation (. ! ?) optionally followed by closing quotes/parens before whitespace & next token
+  const parts = masked.split(/([.!?]+["'”’\)\]]*)\s+(?=[A-Za-z0-9"'“‘\(\[])/g);
+  const rebuilt: string[] = [];
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const body = parts[i] || '';
+    const punct = parts[i + 1] || '';
+    const combined = `${body}${punct}`.replace(new RegExp(ABBREV_DOT, 'g'), '.').trim();
+    if (combined) {
+      rebuilt.push(combined);
+    }
   }
-  return [normalized].filter(Boolean);
+
+  return rebuilt.length > 0 ? rebuilt : [normalized];
 };
 
-// Parse pasted text based on bullet/number list detection vs unformatted paragraph
+const splitSingleSegmentIntoItems = (segment: string): string[] => {
+  const trimmed = segment.trim();
+  if (!trimmed) return [];
+
+  // 1. Inline numbered list (e.g. "1. First 2. Second" or "(1) First (2) Second")
+  if (/^\s*(?:\d+[\.\)]|\(\d+\))\s+/.test(trimmed)) {
+    const splitMatches = trimmed
+      .split(/(?:^|\s)(?=(?:\d+[\.\)]|\(\d+\))\s+)/)
+      .map(cleanListItemPrefix)
+      .map(item => item.replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .filter(Boolean);
+    if (splitMatches.length > 1) {
+      return splitMatches.flatMap((m) => {
+        const sents = splitIntoSentences(m);
+        return sents.length > 1 ? sents : [m];
+      });
+    }
+  }
+
+  // 2. Inline bullet/check/arrow list (e.g. "• Design • Code • Ship")
+  if (/(?:^|\s)[•▪▫◦●✓✔▸▹➤➣➢➔→]\s+/.test(trimmed)) {
+    const splitBullets = trimmed
+      .split(/(?:^|\s)(?=[•▪▫◦●✓✔▸▹➤➣➢➔→]\s+)/)
+      .map(cleanListItemPrefix)
+      .map(item => item.replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .filter(Boolean);
+    if (splitBullets.length > 1) {
+      return splitBullets.flatMap((m) => {
+        const sents = splitIntoSentences(m);
+        return sents.length > 1 ? sents : [m];
+      });
+    }
+  }
+
+  // Inline repeated dash bullets (e.g. "- One - Two - Three" or "A — B — C")
+  if (/^\s*[-–—]\s+.+\s+[-–—]\s+/.test(trimmed) || (trimmed.match(/\s+[-–—]\s+/g)?.length || 0) >= 2) {
+    const splitDashes = trimmed
+      .replace(/^\s*[-–—]\s+/, '')
+      .split(/\s+[-–—]\s+/)
+      .map(cleanListItemPrefix)
+      .map(item => item.replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .filter(Boolean);
+    if (splitDashes.length > 1) {
+      return splitDashes;
+    }
+  }
+
+  // 3. Auto-detect multiple sentences and turn each sentence into its own tag
+  const sentences = splitIntoSentences(trimmed);
+  if (sentences.length > 1) {
+    return sentences
+      .map(s => cleanListItemPrefix(s).replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .filter(Boolean);
+  }
+
+  // 4. Semicolon or comma separated items when single-sentence
+  if (trimmed.includes(';') || (trimmed.includes(',') && !/\.\s/.test(trimmed))) {
+    const tokens = trimmed
+      .split(/[,;]+/)
+      .map(t => cleanListItemPrefix(t.trim()))
+      .map(item => item.replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .filter(Boolean);
+    if (tokens.length > 1) {
+      return tokens;
+    }
+  }
+
+  // 5. Single item
+  const cleaned = cleanListItemPrefix(trimmed).replace(/^[,\s;]+|[,\s;]+$/g, '').trim();
+  return cleaned ? [cleaned] : [];
+};
+
+// Parse pasted text, auto-detecting lines, list items, and sentences into distinct tags
 export const parsePastedInput = (text: string): { items: string[]; isMultiSentenceParagraph: boolean } => {
   const trimmed = text.trim();
   if (!trimmed) return { items: [], isMultiSentenceParagraph: false };
 
-  // 1. Check for multiline content or explicit list items
-  const rawLines = trimmed.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  // 1. Check for multiline content (newlines, carriage returns, unicode line/paragraph separators)
+  const rawLines = trimmed
+    .split(/\r\n|\r|\n|\u2028|\u2029/)
+    .map(l => l.trim())
+    .filter(Boolean);
 
   if (rawLines.length > 1) {
-    // Multiline: check if lines are separated list items or paragraphs
     const items = rawLines
-      .map(cleanListItemPrefix)
-      .map(item => item.replace(/^[,\s;]+|[,\s;]+$/g, ''))
+      .flatMap((line) => {
+        const cleanedLine = cleanListItemPrefix(line)
+          .replace(/^[,\s;]+|[,\s;]+$/g, '')
+          .trim();
+        if (!cleanedLine) return [];
+
+        // If a single line contains inline bullets or inline numbered sub-items, split those too
+        if (/^\s*(?:\d+[\.\)]|\(\d+\))\s+/.test(cleanedLine) || /(?:^|\s)[•▪▫◦●✓✔▸▹➤➣➢➔→]\s+/.test(cleanedLine)) {
+          const sub = splitSingleSegmentIntoItems(cleanedLine);
+          if (sub.length > 1) return sub;
+        }
+
+        // If a line contains multiple distinct sentences, split them into individual tags
+        const sents = splitIntoSentences(cleanedLine);
+        if (sents.length > 1) return sents;
+
+        return [cleanedLine];
+      })
       .filter(Boolean);
+
     return { items, isMultiSentenceParagraph: false };
   }
 
-  // 2. Single line with inline numbered list like "1. First 2. Second 3. Third"
-  if (/(?:^|\s)\d+[\.\)]\s+/.test(trimmed)) {
-    const splitMatches = trimmed.split(/(?:^|\s)(?=\d+[\.\)]\s+)/).map(cleanListItemPrefix).filter(Boolean);
-    if (splitMatches.length > 1) {
-      return { items: splitMatches, isMultiSentenceParagraph: false };
-    }
-  }
-
-  // 3. Single line with comma/semicolon separation if items are brief
-  // E.g., "Design, Code, Test" -> if comma separated and doesn't look like a standard long paragraph
-  if ((trimmed.includes(',') || trimmed.includes(';')) && !trimmed.includes('. ')) {
-    const tokens = trimmed.split(/[,;]+/).map(t => cleanListItemPrefix(t.trim())).filter(Boolean);
-    if (tokens.length > 1) {
-      return { items: tokens, isMultiSentenceParagraph: false };
-    }
-  }
-
-  // 4. Single unformatted paragraph: check if multi-sentence
-  const sentences = splitIntoSentences(trimmed);
-  if (sentences.length > 1) {
-    // Keep unformatted paragraphs together by default, but flag as multi-sentence paragraph
-    return { items: [trimmed], isMultiSentenceParagraph: true };
-  }
-
-  // 5. Plain single item
-  return { items: [cleanListItemPrefix(trimmed)], isMultiSentenceParagraph: false };
+  // 2. Single-line content: detect inline numbered/bulleted lists, multiple sentences, or comma/semicolon lists
+  return {
+    items: splitSingleSegmentIntoItems(trimmed),
+    isMultiSentenceParagraph: false,
+  };
 };
 
 export const TagInput: React.FC<TagInputProps> = ({
@@ -104,9 +188,6 @@ export const TagInput: React.FC<TagInputProps> = ({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingValue, setEditingValue] = useState<string>("");
   const editInputRef = useRef<HTMLInputElement>(null);
-
-  // State for multi-sentence paragraph paste banner
-  const [pendingSplitParagraph, setPendingSplitParagraph] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -221,22 +302,48 @@ export const TagInput: React.FC<TagInputProps> = ({
 
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const text = e.clipboardData.getData("text");
-    if (!text || !text.trim()) return;
+    let text = e.clipboardData.getData("text/plain") || e.clipboardData.getData("text") || "";
+    const html = e.clipboardData.getData("text/html");
 
-    const { items, isMultiSentenceParagraph } = parsePastedInput(text);
-    if (items.length === 0) return;
-
-    if (isMultiSentenceParagraph) {
-      // Kept together as single paragraph by default, but offer option to split into sentences
-      setPendingSplitParagraph(items[0]);
-    } else {
-      setPendingSplitParagraph(null);
+    // Extract distinct list/block items from HTML clipboard when plain text collapses line breaks
+    if (html && !/\r|\n|\u2028|\u2029/.test(text) && /<(?:li|p|div|tr|h[1-6]|br)\b[^>]*>/i.test(html)) {
+      try {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        doc.body.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+        const blockEls = doc.body.querySelectorAll("li, p, div, h1, h2, h3, h4, h5, h6, tr");
+        if (blockEls.length > 1) {
+          const leafTexts = Array.from(blockEls)
+            .filter((el) => el.querySelectorAll("li, p, div, h1, h2, h3, h4, h5, h6, tr").length === 0)
+            .map((el) => (el.textContent || "").trim())
+            .filter(Boolean);
+          if (leafTexts.length > 1) {
+            text = leafTexts.join("\n");
+          }
+        } else {
+          const brText = (doc.body.textContent || "").trim();
+          if (/\n/.test(brText)) {
+            text = brText;
+          }
+        }
+      } catch {}
     }
 
-    // Add items up to limit
+    if (!text || !text.trim()) return;
+
+    const { items } = parsePastedInput(text);
+    if (items.length === 0) return;
+
+    // Add pending typed text if present before pasting multiple items, otherwise add pasted items directly
     let addedCount = 0;
     const currentTags = [...tags];
+
+    if (inputValue.trim()) {
+      const preTyped = inputValue.trim().replace(/^[,\s;]+|[,\s;]+$/g, "");
+      if (preTyped && currentTags.length < maxTags && !currentTags.some(t => t.toLowerCase() === preTyped.toLowerCase())) {
+        currentTags.push(preTyped);
+        addedCount++;
+      }
+    }
 
     for (const item of items) {
       if (currentTags.length >= maxTags) {
@@ -254,35 +361,10 @@ export const TagInput: React.FC<TagInputProps> = ({
       onChange(JSON.stringify(currentTags));
       setInputValue("");
       setError(null);
-    }
-  };
-
-  // Option to split the multi-sentence paragraph into individual sentence tags
-  const handleSplitParagraphIntoSentences = () => {
-    if (!pendingSplitParagraph) return;
-    const sentences = splitIntoSentences(pendingSplitParagraph);
-    if (sentences.length <= 1) {
-      setPendingSplitParagraph(null);
-      return;
-    }
-
-    // Replace the single combined paragraph tag with individual sentence tags
-    const filteredTags = tags.filter(t => t !== pendingSplitParagraph);
-    const updatedTags = [...filteredTags];
-
-    for (const sentence of sentences) {
-      if (updatedTags.length >= maxTags) {
-        toast.error(`Maximum of ${maxTags} items allowed.`);
-        break;
-      }
-      if (!updatedTags.some(t => t.toLowerCase() === sentence.toLowerCase())) {
-        updatedTags.push(sentence);
+      if (items.length > 1 && addedCount > 1) {
+        toast.success(`Separated into ${addedCount} distinct tags.`);
       }
     }
-
-    onChange(JSON.stringify(updatedTags));
-    setPendingSplitParagraph(null);
-    toast.success(`Split paragraph into ${sentences.length} separate items.`);
   };
 
   return (
@@ -412,34 +494,6 @@ export const TagInput: React.FC<TagInputProps> = ({
           )}
         </div>
       </div>
-
-      {/* Multi-sentence paragraph split helper banner */}
-      {pendingSplitParagraph && (
-        <div className="p-2.5 bg-emerald-50/80 border border-emerald-200/80 rounded-xl flex items-center justify-between gap-3 text-xs animate-fade-in">
-          <div className="flex items-center gap-2 text-emerald-900">
-            <AlertCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Pasted paragraph kept together. Would you like to split it into separate sentences?</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleSplitParagraphIntoSentences}
-              className="px-2.5 py-1 rounded-lg bg-[#0E7850] hover:bg-[#0b6342] text-white font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
-            >
-              <Scissors className="w-3 h-3" />
-              <span>Split Sentences</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPendingSplitParagraph(null)}
-              className="p-1 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100/50 rounded-lg transition-colors cursor-pointer"
-              title="Keep together"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Error message */}
       {error && (

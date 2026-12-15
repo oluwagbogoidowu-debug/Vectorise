@@ -283,7 +283,20 @@ export const CoachParticipants: React.FC = () => {
                                 ? parsed.addedTags.map((t: any) => String(t).trim()).filter(Boolean)
                                 : [];
                         }
-                        return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
+                        return Object.values(parsed).flatMap((v: any) => {
+                            if (Array.isArray(v)) return v.map((x: any) => String(x).trim()).filter(Boolean);
+                            if (typeof v === 'string') {
+                                const t = v.trim();
+                                if (t.startsWith('[') && t.endsWith(']')) {
+                                    try {
+                                        const arr = JSON.parse(t);
+                                        if (Array.isArray(arr)) return arr.map((x: any) => String(x).trim()).filter(Boolean);
+                                    } catch (e) {}
+                                }
+                                return t ? [t] : [];
+                            }
+                            return [];
+                        });
                     }
                 } catch (e) {}
             }
@@ -302,7 +315,20 @@ export const CoachParticipants: React.FC = () => {
             if (val.choice) return [String(val.choice).trim()];
             if (Array.isArray(val.choices)) return val.choices.map((c: any) => String(c).trim()).filter(Boolean);
             if (Array.isArray(val.selectedChoices)) return val.selectedChoices.map((c: any) => String(c).trim()).filter(Boolean);
-            return Object.values(val).map((s: any) => String(s).trim()).filter(Boolean);
+            return Object.values(val).flatMap((v: any) => {
+                if (Array.isArray(v)) return v.map((x: any) => String(x).trim()).filter(Boolean);
+                if (typeof v === 'string') {
+                    const t = v.trim();
+                    if (t.startsWith('[') && t.endsWith(']')) {
+                        try {
+                            const arr = JSON.parse(t);
+                            if (Array.isArray(arr)) return arr.map((x: any) => String(x).trim()).filter(Boolean);
+                        } catch (e) {}
+                    }
+                    return t ? [t] : [];
+                }
+                return [];
+            });
         }
         return [String(val).trim()];
     };
@@ -2146,28 +2172,98 @@ export const CoachParticipants: React.FC = () => {
                                                                 })()}
                                                             </div>
                                                         ) : effectiveInputType === "tags" ? (
-                                                            <div className="space-y-3">
-                                                                <div className="space-y-1.5">
-                                                                    <p className="text-[10px] font-black uppercase text-[#0E7850] tracking-widest pl-1">
-                                                                        Student Tag Selections:
-                                                                    </p>
-                                                                    <div className="flex flex-wrap gap-2">
-                                                                        {selectedPollChoices.length > 0 ? (
-                                                                            selectedPollChoices.map((t, tIdx) => (
-                                                                                <span 
-                                                                                    key={tIdx}
-                                                                                    className="px-3.5 py-1.5 bg-[#0E7850] text-white font-bold text-xs rounded-xl shadow-sm flex items-center gap-1.5"
-                                                                                >
-                                                                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                                                                    <span>{t}</span>
-                                                                                </span>
-                                                                            ))
-                                                                        ) : (
-                                                                            <span className="text-xs text-gray-400 italic">No tags selected</span>
-                                                                        )}
+                                                            (() => {
+                                                                const trimmedAns = (answerVal || "").trim();
+                                                                let groupedTagEntries: Array<[string, string[]]> | null = null;
+                                                                if (trimmedAns.startsWith('{')) {
+                                                                    try {
+                                                                        const parsedObj = JSON.parse(trimmedAns);
+                                                                        if (
+                                                                            parsedObj &&
+                                                                            typeof parsedObj === 'object' &&
+                                                                            !Array.isArray(parsedObj) &&
+                                                                            !('choice' in parsedObj) &&
+                                                                            !('choices' in parsedObj) &&
+                                                                            !('selectedChoices' in parsedObj) &&
+                                                                            !('optionLabels' in parsedObj) &&
+                                                                            !('optionEdits' in parsedObj)
+                                                                        ) {
+                                                                            const entries: Array<[string, string[]]> = Object.entries(parsedObj).map(([lbl, rawList]) => {
+                                                                                let items: string[] = [];
+                                                                                if (Array.isArray(rawList)) {
+                                                                                    items = rawList.map(String).filter(Boolean);
+                                                                                } else if (typeof rawList === 'string') {
+                                                                                    const t = rawList.trim();
+                                                                                    if (t.startsWith('[')) {
+                                                                                        try {
+                                                                                            const arr = JSON.parse(t);
+                                                                                            if (Array.isArray(arr)) items = arr.map(String).filter(Boolean);
+                                                                                        } catch (e) {}
+                                                                                    } else if (t) {
+                                                                                        items = t.split(',').map(s => s.trim()).filter(Boolean);
+                                                                                    }
+                                                                                }
+                                                                                return [lbl, items];
+                                                                            });
+                                                                            if (entries.length > 0) groupedTagEntries = entries;
+                                                                        }
+                                                                    } catch (e) {}
+                                                                }
+
+                                                                if (groupedTagEntries) {
+                                                                    return (
+                                                                        <div className="space-y-3">
+                                                                            {groupedTagEntries.map(([lbl, subTags], gIdx) => (
+                                                                                <div key={gIdx} className="p-4 bg-white rounded-2xl border border-gray-100 shadow-sm space-y-2">
+                                                                                    <span className="inline-flex items-center px-2.5 py-0.5 text-[10px] font-black bg-primary/10 text-[#0E7850] uppercase tracking-wider rounded-md">
+                                                                                        🏷️ {lbl}
+                                                                                    </span>
+                                                                                    <div className="flex flex-wrap gap-2">
+                                                                                        {subTags.length > 0 ? (
+                                                                                            subTags.map((t, tIdx) => (
+                                                                                                <span
+                                                                                                    key={tIdx}
+                                                                                                    className="px-3.5 py-1.5 bg-[#0E7850] text-white font-bold text-xs rounded-xl shadow-sm flex items-center gap-1.5"
+                                                                                                >
+                                                                                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                                                                                    <span>{t}</span>
+                                                                                                </span>
+                                                                                            ))
+                                                                                        ) : (
+                                                                                            <span className="text-xs text-gray-400 italic">No tags selected</span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    );
+                                                                }
+
+                                                                return (
+                                                                    <div className="space-y-3">
+                                                                        <div className="space-y-1.5">
+                                                                            <p className="text-[10px] font-black uppercase text-[#0E7850] tracking-widest pl-1">
+                                                                                Student Tag Selections:
+                                                                            </p>
+                                                                            <div className="flex flex-wrap gap-2">
+                                                                                {selectedPollChoices.length > 0 ? (
+                                                                                    selectedPollChoices.map((t, tIdx) => (
+                                                                                        <span 
+                                                                                            key={tIdx}
+                                                                                            className="px-3.5 py-1.5 bg-[#0E7850] text-white font-bold text-xs rounded-xl shadow-sm flex items-center gap-1.5"
+                                                                                        >
+                                                                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                                                                            <span>{t}</span>
+                                                                                        </span>
+                                                                                    ))
+                                                                                ) : (
+                                                                                    <span className="text-xs text-gray-400 italic">No tags selected</span>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
                                                                     </div>
-                                                                </div>
-                                                            </div>
+                                                                );
+                                                            })()
                                                         ) : effectiveInputType === "mark" ? (
                                                             (() => {
                                                                 const cleanAns = (answerVal || "").trim().toLowerCase();

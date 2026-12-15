@@ -384,6 +384,7 @@ const EditSprint: React.FC = () => {
   const [addingCustomOption, setAddingCustomOption] = useState<Record<number, boolean>>({});
   const [expandedStepEarlierDays, setExpandedStepEarlierDays] = useState<Record<number, boolean>>({});
   const [previewInputs, setPreviewInputs] = useState<Record<number, string>>({});
+  const [previewActiveTagMap, setPreviewActiveTagMap] = useState<Record<number, number>>({});
   const [confirmMarkStepIndex, setConfirmMarkStepIndex] = useState<number | null>(null);
 
   const [collapsedBranchingPaths, setCollapsedBranchingPaths] = useState<Record<number, boolean>>({});
@@ -4329,6 +4330,59 @@ const EditSprint: React.FC = () => {
                   }
 
                   if (type === 'tags') {
+                    const linkedTags = getPreviewTagsForStep(i);
+                    if (linkedTags.length >= 2) {
+                      const rawIdx = previewActiveTagMap[i] || 0;
+                      const activeTagIdx = rawIdx < linkedTags.length ? rawIdx : 0;
+                      const activeTag = linkedTags[activeTagIdx] || linkedTags[0];
+                      let currentAnswers: Record<string, string> = {};
+                      const rawVal = (previewInputs[i] || '').trim();
+                      if (rawVal.startsWith('{')) {
+                        try {
+                          const parsed = JSON.parse(rawVal);
+                          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                            currentAnswers = parsed;
+                          }
+                        } catch (e) {}
+                      }
+                      const tagVal = currentAnswers[activeTag] || '';
+                      return (
+                        <div className="space-y-4 animate-fade-in text-left">
+                          <div className="flex flex-wrap gap-2 items-center">
+                            {linkedTags.map((tag, tIdx) => {
+                              const isSel = activeTagIdx === tIdx;
+                              return (
+                                <button
+                                  key={tIdx}
+                                  type="button"
+                                  onClick={() => setPreviewActiveTagMap(prev => ({ ...prev, [i]: tIdx }))}
+                                  className={`px-3.5 py-2 text-xs sm:text-sm font-black rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                    isSel
+                                      ? 'bg-primary text-white border-primary shadow-sm ring-2 ring-primary/25'
+                                      : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                                  }`}
+                                >
+                                  <span>{tag}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="space-y-2 pt-2 border-t border-gray-100">
+                            <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                              Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                            </div>
+                            <TagInput
+                              value={tagVal}
+                              onChange={(newVal) => {
+                                const next = { ...currentAnswers, [activeTag]: newVal };
+                                setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
+                              }}
+                              placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    }
                     return (
                       <div className="space-y-3">
                         <TagInput
@@ -7813,6 +7867,59 @@ const EditSprint: React.FC = () => {
                                                 </div>
                                             );
                                         } else if (type === 'tags') {
+                                            const linkedTags = getPreviewTagsForStep(i);
+                                            if (linkedTags.length >= 2) {
+                                                const rawIdx = previewActiveTagMap[i] || 0;
+                                                const activeTagIdx = rawIdx < linkedTags.length ? rawIdx : 0;
+                                                const activeTag = linkedTags[activeTagIdx] || linkedTags[0];
+                                                let currentAnswers: Record<string, string> = {};
+                                                const rawVal = (previewInputs[i] || '').trim();
+                                                if (rawVal.startsWith('{')) {
+                                                    try {
+                                                        const parsed = JSON.parse(rawVal);
+                                                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                                                            currentAnswers = parsed;
+                                                        }
+                                                    } catch (e) {}
+                                                }
+                                                const tagVal = currentAnswers[activeTag] || '';
+                                                return (
+                                                    <div className="space-y-4 bg-emerald-50/15 border border-emerald-100 rounded-2xl p-4 text-left animate-fade-in">
+                                                        <div className="flex flex-wrap gap-2 items-center">
+                                                            {linkedTags.map((tag, tIdx) => {
+                                                                const isSel = activeTagIdx === tIdx;
+                                                                return (
+                                                                    <button
+                                                                        key={tIdx}
+                                                                        type="button"
+                                                                        onClick={() => setPreviewActiveTagMap(prev => ({ ...prev, [i]: tIdx }))}
+                                                                        className={`px-3.5 py-2 text-xs sm:text-sm font-black rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                                                            isSel
+                                                                                ? 'bg-primary text-white border-primary shadow-sm ring-2 ring-primary/25'
+                                                                                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                                                                        }`}
+                                                                    >
+                                                                        <span>{tag}</span>
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                        <div className="space-y-2 pt-2 border-t border-gray-100">
+                                                            <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                                                                Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                                                            </div>
+                                                            <TagInput
+                                                                value={tagVal}
+                                                                onChange={(newVal) => {
+                                                                    const next = { ...currentAnswers, [activeTag]: newVal };
+                                                                    setPreviewInputs(prev => ({ ...prev, [i]: JSON.stringify(next) }));
+                                                                }}
+                                                                placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }
                                             let selectedTags: string[] = [];
                                             try {
                                                 const val = previewInputs[i] || '["Mindset Shift"]';

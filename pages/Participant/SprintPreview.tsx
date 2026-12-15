@@ -1510,7 +1510,20 @@ const SprintPreview: React.FC = () => {
                             if (parsed.optionLabels && typeof parsed.optionLabels === 'object') {
                                 return Object.keys(parsed.optionLabels).map((s: any) => String(s).trim()).filter(Boolean);
                             }
-                            return Object.values(parsed).filter((v): v is string => typeof v === 'string').map((s: string) => s.trim()).filter(Boolean);
+                            return Object.values(parsed).flatMap((v: any) => {
+                                if (Array.isArray(v)) return v.map((x: any) => String(x).trim()).filter(Boolean);
+                                if (typeof v === 'string') {
+                                    const t = v.trim();
+                                    if (t.startsWith('[') && t.endsWith(']')) {
+                                        try {
+                                            const arr = JSON.parse(t);
+                                            if (Array.isArray(arr)) return arr.map((x: any) => String(x).trim()).filter(Boolean);
+                                        } catch (e) {}
+                                    }
+                                    return t ? [t] : [];
+                                }
+                                return [];
+                            });
                         }
                     } catch (e) {}
                 }
@@ -2113,6 +2126,87 @@ const SprintPreview: React.FC = () => {
         return getResolvedMultiTextFields(stepIndex).length > 0;
     };
 
+    const hasValidTagList = (val: any): boolean => {
+        if (Array.isArray(val)) return val.some((v) => String(v || "").trim().length > 0);
+        if (typeof val === "string") {
+            const t = val.trim();
+            if (!t || t === "[]" || t === "{}") return false;
+            if (t.startsWith("[")) {
+                try {
+                    const parsed = JSON.parse(t);
+                    return Array.isArray(parsed) && parsed.some((v) => String(v || "").trim().length > 0);
+                } catch (e) {
+                    return false;
+                }
+            }
+            return t.length > 0;
+        }
+        return false;
+    };
+
+    const isLinkedTagsObjectAnswer = (val: any): boolean => {
+        if (typeof val !== "string") return false;
+        const trimmed = val.trim();
+        if (!trimmed.startsWith("{")) return false;
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+            if (
+                "choice" in parsed ||
+                "choices" in parsed ||
+                "selectedChoices" in parsed ||
+                "optionLabels" in parsed ||
+                "optionEdits" in parsed ||
+                "addTagActive" in parsed ||
+                "addedTags" in parsed ||
+                "text" in parsed
+            ) {
+                return false;
+            }
+            const vals = Object.values(parsed);
+            return vals.some(
+                (v) =>
+                    Array.isArray(v) ||
+                    (typeof v === "string" && v.trim().startsWith("[") && v.trim().endsWith("]"))
+            );
+        } catch (e) {
+            return false;
+        }
+    };
+
+    const parseLinkedTagAnswers = (raw: any): Record<string, string> => {
+        if (!raw || typeof raw !== "string") return {};
+        const trimmed = raw.trim();
+        if (!trimmed.startsWith("{")) return {};
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+            if (
+                "choice" in parsed ||
+                "choices" in parsed ||
+                "selectedChoices" in parsed ||
+                "optionLabels" in parsed ||
+                "optionEdits" in parsed ||
+                "addTagActive" in parsed ||
+                "addedTags" in parsed ||
+                "text" in parsed
+            ) {
+                return {};
+            }
+            const result: Record<string, string> = {};
+            Object.entries(parsed).forEach(([k, v]) => {
+                if (Array.isArray(v)) {
+                    result[k] = JSON.stringify(v);
+                } else if (typeof v === "string") {
+                    result[k] = v;
+                }
+            });
+            return result;
+        } catch (e) {
+            return {};
+        }
+    };
+
     const isLinkedTextStep = (stepIndex: number): boolean => {
         if (!day1Content) return false;
         const stepType = getStepInputType(day1Content, stepIndex, taskInputs, sprint?.dailyContent);
@@ -2121,6 +2215,14 @@ const SprintPreview: React.FC = () => {
         if (day1Content?.taskSpread?.[stepIndex]) return false;
         const tags = getLinkedTagsForStep(stepIndex);
         return tags.length > 0;
+    };
+
+    const isLinkedTagsStep = (stepIndex: number): boolean => {
+        if (!day1Content) return false;
+        const stepType = getStepInputType(day1Content, stepIndex, taskInputs, sprint?.dailyContent);
+        if (stepType !== "tags") return false;
+        const tags = getLinkedTagsForStep(stepIndex);
+        return tags.length >= 2;
     };
 
     const isStepCompletedForIndex = (i: number): boolean => {
@@ -2142,6 +2244,11 @@ const SprintPreview: React.FC = () => {
             return Boolean((parsed.selectedChoices && parsed.selectedChoices.length > 0) || parsed.choice || (parsed.text && parsed.text.trim().length > 0));
         }
         if (effectiveInputType === "tags" || effectiveInputType === "poll") {
+            if (isLinkedTagsStep(i)) {
+                const linkedTags = getLinkedTagsForStep(i);
+                const parsedAnswers = parseLinkedTagAnswers(val);
+                return linkedTags.every((t) => hasValidTagList(parsedAnswers[t]));
+            }
             if (val === "[]" || val.trim() === "") return false;
             try {
                 if (val.trim().startsWith("[")) {
@@ -2347,6 +2454,8 @@ const SprintPreview: React.FC = () => {
         if (!isSpreadEnabled) return "";
 
         const tags = getLinkedTagsForStep(stepIndex, currentInputs);
+        // When 2 or more tags reach a tags step, render per-label TagInputs rather than flat array spread
+        if (tags && tags.length >= 2) return "";
         if (tags && tags.length > 0) {
             return JSON.stringify(tags);
         }
@@ -2548,7 +2657,8 @@ const SprintPreview: React.FC = () => {
                             const baseVerIdx = resolveStepVersionIndex(i, day1Content, taskInputs, sprint?.dailyContent);
                             const effectiveInputType = getStepInputType(day1Content, i, taskInputs, sprint?.dailyContent);
                             const isLinkedTextOnly = !day1Content?.taskSpread?.[i] && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(i) && getLinkedTagsForStep(i).length > 0;
-                            const stepVerIdx = isLinkedTextOnly ? (activeTextTagIndexMap[i] || 0) : baseVerIdx;
+                            const isLinkedTagsMulti = isLinkedTagsStep(i);
+                            const stepVerIdx = (isLinkedTextOnly || isLinkedTagsMulti) ? (activeTextTagIndexMap[i] || 0) : baseVerIdx;
                             const effectivePrompt = getStepVersionValue(prompt, stepVerIdx);
                             const effectivePollOptions = getStepPollOptions(day1Content, i, taskInputs, sprint?.dailyContent);
                             const rawFootnote = day1Content?.taskFootnotes?.[i];
@@ -2677,28 +2787,102 @@ const SprintPreview: React.FC = () => {
 
                                     {!isDayCompleted && (
                                         effectiveInputType === "tags" ? (
-                                            <div className="space-y-3">
-                                                <TagInput
-                                                    value={taskInputs[i] || ""}
-                                                    onChange={(newVal) => {
-                                                        const newInputs = [...taskInputs];
-                                                        newInputs[i] = newVal;
-                                                        setTaskInputs(newInputs);
-                                                    }}
-                                                    onNext={() => {
-                                                        const tagsVal = taskInputs[i];
-                                                        const isValid = !!tagsVal && tagsVal !== "[]" && tagsVal !== "";
-                                                        if (isValid) {
-                                                            if (getNextVisibleStepIndex(i) !== -1) {
-                                                                setActiveTaskIndex(getNextVisibleStepIndex(i));
-                                                            } else if (isPreviewProofMet) {
-                                                                handleCompletePreviewDay();
+                                            isLinkedTagsStep(i) ? (
+                                                <div className="space-y-4 animate-fade-in text-left">
+                                                    {(() => {
+                                                        const tags = getLinkedTagsForStep(i);
+                                                        const rawActiveIdx = activeTextTagIndexMap[i] || 0;
+                                                        const activeTagIdx = rawActiveIdx < tags.length ? rawActiveIdx : 0;
+                                                        const activeTag = tags[activeTagIdx] || tags[0];
+                                                        const currentAnswers = parseLinkedTagAnswers(taskInputs[i]);
+                                                        const tagVal = currentAnswers[activeTag] || "";
+
+                                                        return (
+                                                            <div className="space-y-4">
+                                                                <div className="flex flex-wrap gap-2 items-center">
+                                                                    {tags.map((tag, tIdx) => {
+                                                                        const isSel = activeTagIdx === tIdx;
+                                                                        const hasEntry = hasValidTagList(currentAnswers[tag]);
+                                                                        return (
+                                                                            <button
+                                                                                key={tIdx}
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setActiveTextTagIndexMap(prev => ({ ...prev, [i]: tIdx }));
+                                                                                }}
+                                                                                className={`px-3.5 py-2 text-xs sm:text-sm font-black rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${isSel ? "bg-primary text-white border-primary shadow-sm ring-2 ring-primary/25" : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"}`}
+                                                                            >
+                                                                                <span>{tag}</span>
+                                                                                {!isSel && hasEntry && (
+                                                                                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                                                                )}
+                                                                            </button>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                                <div className="space-y-2 pt-2 border-t border-gray-100">
+                                                                    <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                                                                        Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                                                                    </div>
+                                                                    <TagInput
+                                                                        value={tagVal}
+                                                                        onChange={(newVal) => {
+                                                                            const newAnswers: Record<string, string> = { ...currentAnswers, [activeTag]: newVal };
+                                                                            if (!hasValidTagList(newVal)) {
+                                                                                delete newAnswers[activeTag];
+                                                                            }
+                                                                            const newInputs = [...taskInputs];
+                                                                            newInputs[i] = Object.keys(newAnswers).length > 0 ? JSON.stringify(newAnswers) : "";
+                                                                            setTaskInputs(newInputs);
+                                                                        }}
+                                                                        onNext={() => {
+                                                                            if (!hasValidTagList(tagVal)) return;
+                                                                            const latestAnswers: Record<string, string> = { ...currentAnswers, [activeTag]: tagVal };
+                                                                            const allDone = tags.every((t) => hasValidTagList(latestAnswers[t]));
+                                                                            if (!allDone) {
+                                                                                const nextUnfilledIdx = tags.findIndex((t, idx) => idx !== activeTagIdx && !hasValidTagList(latestAnswers[t]));
+                                                                                if (nextUnfilledIdx !== -1) {
+                                                                                    setActiveTextTagIndexMap(prev => ({ ...prev, [i]: nextUnfilledIdx }));
+                                                                                }
+                                                                                return;
+                                                                            }
+                                                                            if (getNextVisibleStepIndex(i) !== -1) {
+                                                                                setActiveTaskIndex(getNextVisibleStepIndex(i));
+                                                                            } else if (isPreviewProofMet) {
+                                                                                handleCompletePreviewDay();
+                                                                            }
+                                                                        }}
+                                                                        placeholder={`Type one answer for ${activeTag} and press Enter to add more....`}
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    <TagInput
+                                                        value={taskInputs[i] || ""}
+                                                        onChange={(newVal) => {
+                                                            const newInputs = [...taskInputs];
+                                                            newInputs[i] = newVal;
+                                                            setTaskInputs(newInputs);
+                                                        }}
+                                                        onNext={() => {
+                                                            const tagsVal = taskInputs[i];
+                                                            const isValid = !!tagsVal && tagsVal !== "[]" && tagsVal !== "";
+                                                            if (isValid) {
+                                                                if (getNextVisibleStepIndex(i) !== -1) {
+                                                                    setActiveTaskIndex(getNextVisibleStepIndex(i));
+                                                                } else if (isPreviewProofMet) {
+                                                                    handleCompletePreviewDay();
+                                                                }
                                                             }
-                                                        }
-                                                    }}
-                                                    placeholder="Type one answer at a time and press Enter to add more...."
-                                                />
-                                            </div>
+                                                        }}
+                                                        placeholder="Type one answer at a time and press Enter to add more...."
+                                                    />
+                                                </div>
+                                            )
                                         ) : effectiveInputType === "note" ? (
                                             <div className="space-y-4 animate-fade-in text-left">
                                                 <div className="p-4 rounded-2xl gap-3 bg-emerald-500/10 border border-emerald-500/15 flex items-center">
@@ -3111,6 +3295,38 @@ const SprintPreview: React.FC = () => {
                                                             return <span>{taskInputs[i]}</span>;
                                                         }
                                                     })()}
+                                                </div>
+                                            ) : isLinkedTagsObjectAnswer(taskInputs[i]) ? (
+                                                <div className="space-y-2.5 w-full text-left font-medium not-italic">
+                                                    {Object.entries(parseLinkedTagAnswers(taskInputs[i])).map(([tag, rawList], idx) => {
+                                                        let subTags: string[] = [];
+                                                        try {
+                                                            const parsedList = JSON.parse(rawList);
+                                                            if (Array.isArray(parsedList)) subTags = parsedList.map(String).filter(Boolean);
+                                                            else if (rawList) subTags = [rawList];
+                                                        } catch {
+                                                            if (rawList) subTags = rawList.split(',').map((s) => s.trim()).filter(Boolean);
+                                                        }
+                                                        return (
+                                                            <div key={idx} className="flex flex-col gap-1.5 border-b border-gray-100 pb-2 last:border-0 last:pb-0 text-left">
+                                                                <span className="inline-flex items-center px-2.5 py-0.5 text-[10px] font-semibold bg-primary/10 text-primary self-start uppercase tracking-wider rounded-md">
+                                                                    🏷️ {tag}
+                                                                </span>
+                                                                <div className="flex flex-wrap gap-1.5 pl-1">
+                                                                    {subTags.length > 0 ? subTags.map((st, stIdx) => (
+                                                                        <span
+                                                                            key={stIdx}
+                                                                            className="inline-flex items-center px-2 py-0.5 text-xs font-semibold bg-emerald-50 border border-emerald-200/80 text-emerald-800 rounded-md"
+                                                                        >
+                                                                            {st}
+                                                                        </span>
+                                                                    )) : (
+                                                                        <span className="text-xs text-gray-400 italic">No tags added</span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
                                                 </div>
                                             ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]")) ? (
                                                 <PollAnswerSummary value={taskInputs[i] || ""} />
