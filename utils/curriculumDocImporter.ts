@@ -7,6 +7,7 @@ export interface ParsedCurriculumStep {
   prompt: string;
   footnote: string | null;
   hint: string | null;
+  researchPrompt: string | null;
   fill: string | null;
   askAi: string | null;
   inputType: CurriculumStepInputType;
@@ -548,10 +549,12 @@ interface StepBuilder {
   isFollowUpStep?: boolean;
   footnoteLines: string[];
   hintLines: string[];
+  researchPromptLines: string[];
   fillLines: string[];
   askAiLines: string[];
   hasFootnoteMarker: boolean;
   hasHintMarker: boolean;
+  hasResearchPromptMarker: boolean;
   hasFillMarker: boolean;
   hasAskAiMarker: boolean;
   inputType: CurriculumStepInputType;
@@ -587,10 +590,12 @@ function createEmptyStep(stepNumber: number): StepBuilder {
     isFollowUpStep: false,
     footnoteLines: [],
     hintLines: [],
+    researchPromptLines: [],
     fillLines: [],
     askAiLines: [],
     hasFootnoteMarker: false,
     hasHintMarker: false,
+    hasResearchPromptMarker: false,
     hasFillMarker: false,
     hasAskAiMarker: false,
     inputType: 'text',
@@ -626,6 +631,7 @@ export function parseSprintCurriculumText(
     | 'prompt'
     | 'footnote'
     | 'hint'
+    | 'researchPrompt'
     | 'fill'
     | 'askAi'
     | 'pollOptions'
@@ -670,6 +676,9 @@ export function parseSprintCurriculumText(
       .trim()
       .replace(/^[\uF0B7\uF0A7\uF076\uF0D8\uF0FC●▪▫◦‣⁃○■➢➣➤]\s*/, '• ');
     const clean = stripFormattingWrappers(trimmedRaw);
+    const cleanHeader = clean
+      .replace(/^(?:\*\*|__)([^*_]+?(?::\s*)?)(?:\*\*|__)(?=\s|$|[:—–\-(])/, '$1')
+      .trim();
 
     if (!clean) {
       if (section === 'insight' && currentMove && currentMove.insightLines.length > 0) {
@@ -695,6 +704,31 @@ export function parseSprintCurriculumText(
         currentStep.hintLines.length > 0
       ) {
         currentStep.hintLines.push('');
+      } else if (
+        section === 'steps' &&
+        currentStep &&
+        stepSubSection === 'researchPrompt' &&
+        currentStep.researchPromptLines.length > 0
+      ) {
+        currentStep.researchPromptLines.push('');
+      } else if (section === 'progressNote' && currentMove && currentMove.progressNoteLines.length > 0) {
+        currentMove.progressNoteLines.push('');
+      }
+      continue;
+    }
+
+    // Check Deliverable / Progress Report before Move Header so "Move 2 Deliverable" or "Move 2: Deliverable"
+    // is never mistaken for a new Move header.
+    const progressNoteMatch = cleanHeader.match(
+      /^(?:(?:move(?:\s*#?\s*\d+)?(?:'s|s)?(?:\s*[:\-—–])?|today(?:'s|s)?)\s+)?(?:progress\s+(?:note|report)|deliverables?)(?:\s*\([^)]*\))?\s*(?:[:—–]\s*(.*)|\s+-\s+(.*)|\s*$)/i
+    );
+    if (progressNoteMatch) {
+      flushStep();
+      if (!currentMove) currentMove = ensureMove(fallbackDay);
+      section = 'progressNote';
+      const inlineProgress = (progressNoteMatch[1] ?? progressNoteMatch[2] ?? '').trim();
+      if (inlineProgress) {
+        currentMove.progressNoteLines.push(inlineProgress);
       }
       continue;
     }
@@ -757,19 +791,6 @@ export function parseSprintCurriculumText(
       continue;
     }
 
-    const progressNoteMatch = clean.match(
-      /^(?:move\s+\d+\s+)?progress\s+(?:note|report)(?:\s*\([^)]*\))?\s*(?::\s*(.*))?$/i
-    );
-    if (progressNoteMatch) {
-      flushStep();
-      if (!currentMove) currentMove = ensureMove(fallbackDay);
-      section = 'progressNote';
-      if (progressNoteMatch[1] && progressNoteMatch[1].trim()) {
-        currentMove.progressNoteLines.push(progressNoteMatch[1].trim());
-      }
-      continue;
-    }
-
     const bridgeNoteMatch = clean.match(
       /^bridge\s+note(?:\s*\([^)]*\))?\s*(?::\s*(.*))?$/i
     );
@@ -802,12 +823,19 @@ export function parseSprintCurriculumText(
     const namedStepMatch = !isInsidePostNoteSection
       ? clean.match(/^(?:action\s+)?step\s*#?\s*(\d+)\s*(?:[:.\-—–]|\s|$)\s*(.*)$/i)
       : null;
+    const isResearchOrFollowUpPromptLine =
+      section === 'steps' &&
+      currentStep !== null &&
+      /^(?:(?:research|follow[\s-]*up)\s+prompts?(?:\s*\/\s*(?:research|follow[\s-]*up)\s+prompts?)?)(?:\s*\([^)]*\))?(?:\s*[:—–]|\s+-\s+|\s*$)/i.test(
+        cleanHeader
+      );
     const followUpMatch =
       !namedStepMatch &&
       !isInsidePostNoteSection &&
+      !isResearchOrFollowUpPromptLine &&
       (section === 'steps' || currentStep !== null)
-        ? clean.match(
-            /^follow[\s-]*up(?:\s*(?:question|prompt|step))?(?:\s*[:—–]\s*(.*)|\s+-\s+(.*)|\s*$)/i
+        ? cleanHeader.match(
+            /^follow[\s-]*up(?:\s*(?:question|step))?(?:\s*[:—–]\s*(.*)|\s+-\s+(.*)|\s*$)/i
           )
         : null;
     const isIndentedNestedLine = /^\s{2,}/.test(rawLine);
@@ -895,10 +923,10 @@ export function parseSprintCurriculumText(
     // 4. Inside Action Step sub-fields
     if (section === 'steps' && currentStep) {
       // Footnote header: "Footnote:", "Footnote/Hint:", or standalone "Footnote"
-      const footnoteMatch = clean.match(
+      const footnoteMatch = cleanHeader.match(
         /^(?:task\s+)?footnotes?(?:\s*\/\s*hints?)?\s*:\s*(.*)$/i
       );
-      const isStandaloneFootnote = /^(?:task\s+)?footnotes?$/i.test(clean);
+      const isStandaloneFootnote = /^(?:task\s+)?footnotes?$/i.test(cleanHeader);
       if (footnoteMatch || isStandaloneFootnote) {
         currentStep.hasFootnoteMarker = true;
         stepSubSection = 'footnote';
@@ -907,9 +935,29 @@ export function parseSprintCurriculumText(
         continue;
       }
 
+      // Research Prompt header: "Research prompt:", "Follow-up prompt:", or standalone "Research prompt" / "Follow-up prompt"
+      const researchPromptMatch = cleanHeader.match(
+        /^(?:(?:research|follow[\s-]*up)\s+prompts?(?:\s*\/\s*(?:research|follow[\s-]*up)\s+prompts?)?)(?:\s*\([^)]*\))?\s*(?:[:—–]\s*(.*)|\s+-\s+(.*))$/i
+      );
+      const isStandaloneResearchPrompt =
+        /^(?:(?:research|follow[\s-]*up)\s+prompts?(?:\s*\/\s*(?:research|follow[\s-]*up)\s+prompts?)?)(?:\s*\([^)]*\))?$/i.test(
+          cleanHeader
+        );
+      if (researchPromptMatch || isStandaloneResearchPrompt) {
+        currentStep.hasResearchPromptMarker = true;
+        stepSubSection = 'researchPrompt';
+        const inlineResearchPrompt = (
+          researchPromptMatch?.[1] ??
+          researchPromptMatch?.[2] ??
+          ''
+        ).trim();
+        if (inlineResearchPrompt) currentStep.researchPromptLines.push(inlineResearchPrompt);
+        continue;
+      }
+
       // Hint header: "Hint:", "Task Hint:", or standalone "Hint"
-      const hintMatch = clean.match(/^(?:task\s+)?hints?\s*:\s*(.*)$/i);
-      const isStandaloneHint = /^(?:task\s+)?hints?$/i.test(clean);
+      const hintMatch = cleanHeader.match(/^(?:task\s+)?hints?\s*:\s*(.*)$/i);
+      const isStandaloneHint = /^(?:task\s+)?hints?$/i.test(cleanHeader);
       if (hintMatch || isStandaloneHint) {
         currentStep.hasHintMarker = true;
         stepSubSection = 'hint';
@@ -1004,6 +1052,8 @@ export function parseSprintCurriculumText(
         currentStep.footnoteLines.push(trimmedRaw);
       } else if (stepSubSection === 'hint') {
         currentStep.hintLines.push(trimmedRaw);
+      } else if (stepSubSection === 'researchPrompt') {
+        currentStep.researchPromptLines.push(trimmedRaw);
       } else if (stepSubSection === 'fill') {
         currentStep.fillLines.push(trimmedRaw);
       } else if (stepSubSection === 'askAi') {
@@ -1059,6 +1109,7 @@ export function parseSprintCurriculumText(
         prompt: joinCleanLines(s.promptLines),
         footnote: s.hasFootnoteMarker ? joinCleanLines(s.footnoteLines) : null,
         hint: s.hasHintMarker ? joinCleanLines(s.hintLines) : null,
+        researchPrompt: s.hasResearchPromptMarker ? joinCleanLines(s.researchPromptLines) : null,
         fill: s.hasFillMarker ? joinCleanLines(s.fillLines) : null,
         askAi: s.hasAskAiMarker ? joinCleanLines(s.askAiLines) : null,
         inputType:
@@ -1110,6 +1161,9 @@ export function mergeParsedCurriculumIntoSprint(
       baseDay.taskInputTypes = m.steps.map((s) => s.inputType);
       baseDay.taskFootnotes = m.steps.map((s) => (s.footnote !== null ? s.footnote : (null as any)));
       baseDay.taskHints = m.steps.map((s) => (s.hint !== null ? s.hint : (null as any)));
+      baseDay.taskResearchPrompts = m.steps.map((s) =>
+        s.researchPrompt !== null ? s.researchPrompt : (null as any)
+      );
       baseDay.taskFills = m.steps.map((s) => (s.fill !== null ? s.fill : (null as any)));
       baseDay.taskAskAis = m.steps.map((s) => (s.askAi !== null ? s.askAi : (null as any)));
       baseDay.taskPollOptions = m.steps.map((s) =>
