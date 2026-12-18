@@ -50,7 +50,12 @@ const SprintLandingPage: React.FC = () => {
         if (sprintId) {
             try {
                 const local = localStorage.getItem(`vectorise_sprint_cache_${sprintId}`);
-                if (local) return JSON.parse(local);
+                if (local) {
+                    const parsed = JSON.parse(local);
+                    if (parsed && typeof parsed === 'object' && parsed.id) {
+                        return parsed;
+                    }
+                }
             } catch (e) {}
         }
         return null;
@@ -509,7 +514,7 @@ const SprintLandingPage: React.FC = () => {
                     } else {
                         const payload = {
                             userId: user.id,
-                            email: user.email.toLowerCase().trim(),
+                            email: (user.email || '').toLowerCase().trim(),
                             sprintId: sprint.id,
                             trackId: sprint.trackId,
                             amount: cashPrice,
@@ -567,7 +572,7 @@ const SprintLandingPage: React.FC = () => {
 
                     const payload = {
                         userId: user.id,
-                        email: user.email.toLowerCase().trim(),
+                        email: (user.email || '').toLowerCase().trim(),
                         sprintId: sprint.id,
                         amount: topupPrice,
                         currency: "NGN",
@@ -593,7 +598,7 @@ const SprintLandingPage: React.FC = () => {
 
                     const payload = {
                         userId: user.id,
-                        email: user.email.toLowerCase().trim(),
+                        email: (user.email || '').toLowerCase().trim(),
                         name: user.name || 'Vectorise User',
                         amount: selectedPkg.price,
                         currency: "NGN",

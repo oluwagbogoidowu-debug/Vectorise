@@ -5,11 +5,34 @@ import './index.css';
 import App from './App';
 import { analyticsTracker } from './services/analyticsTracker';
 
+// Recover automatically from stale lazy-loaded chunks after deploys
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  try {
+    const key = 'vectorise_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    if (Date.now() - last > 15000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      window.location.reload();
+    }
+  } catch {
+    window.location.reload();
+  }
+});
+
 // Initialize Analytics Tracking
 analyticsTracker.init();
 
-// Register Service Worker for PWA
-if ('serviceWorker' in navigator) {
+// Register Service Worker for PWA (skip in local development to avoid stale Vite module caching)
+const isLocalDev =
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1';
+
+if ('serviceWorker' in navigator && isLocalDev) {
+  navigator.serviceWorker.getRegistrations().then((registrations) => {
+    registrations.forEach((reg) => reg.unregister().catch(() => {}));
+  }).catch(() => {});
+} else if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
       console.log('[ServiceWorker] Checking for registrations...');

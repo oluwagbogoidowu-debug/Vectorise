@@ -5,81 +5,111 @@ import { UserRole } from './types';
 import { sprintService } from './services/sprintService';
 import ParticipantLayout from './components/ParticipantLayout';
 import CoachLayout from './components/CoachLayout';
+import { isChunkLoadError, triggerSingleChunkReload } from './components/ErrorBoundary';
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      if (!mod || !mod.default) {
+        throw new Error('Failed to fetch dynamically imported module: missing default export');
+      }
+      return mod;
+    } catch (err) {
+      // Retry once before triggering a guarded reload on chunk mismatch
+      try {
+        await new Promise((r) => setTimeout(r, 350));
+        const retryMod = await factory();
+        if (!retryMod || !retryMod.default) {
+          throw new Error('Failed to fetch dynamically imported module: missing default export');
+        }
+        return retryMod;
+      } catch (retryErr) {
+        if (isChunkLoadError(retryErr) || isChunkLoadError(err)) {
+          triggerSingleChunkReload();
+        }
+        throw retryErr;
+      }
+    }
+  });
+}
 
 // Lazy loaded page components for lightning fast initial page loads
-const LoginPage = lazy(() => import('./pages/Auth/LoginPage'));
-const SignUpPage = lazy(() => import('./pages/Auth/SignUpPage'));
-const VerifyEmailPage = lazy(() => import('./pages/Auth/VerifyEmailPage'));
-const HomePage = lazy(() => import('./pages/HomePage'));
-const CreateSprint = lazy(() => import('./pages/Coach/CreateSprint'));
-const EditSprint = lazy(() => import('./pages/Coach/EditSprint'));
-const SprintLandingPage = lazy(() => import('./pages/Participant/SprintLandingPage'));
-const ChallengeActionSetup = lazy(() => import('./pages/Participant/ChallengeActionSetup'));
-const DiscoverSprints = lazy(() => import('./pages/Participant/DiscoverSprints'));
-const ParticipantDashboard = lazy(() => import('./pages/Participant/ParticipantDashboard'));
-const SprintView = lazy(() => import('./pages/Participant/SprintView'));
-const DaySuccessPage = lazy(() => import('./pages/Participant/DaySuccessPage'));
-const AdminDashboard = lazy(() => import('./pages/Admin/AdminDashboard'));
-const UserAnalyticsDetail = lazy(() => import('./pages/Admin/UserAnalyticsDetail'));
+const LoginPage = lazyWithRetry(() => import('./pages/Auth/LoginPage'));
+const SignUpPage = lazyWithRetry(() => import('./pages/Auth/SignUpPage'));
+const VerifyEmailPage = lazyWithRetry(() => import('./pages/Auth/VerifyEmailPage'));
+const HomePage = lazyWithRetry(() => import('./pages/HomePage'));
+const CreateSprint = lazyWithRetry(() => import('./pages/Coach/CreateSprint'));
+const EditSprint = lazyWithRetry(() => import('./pages/Coach/EditSprint'));
+const SprintLandingPage = lazyWithRetry(() => import('./pages/Participant/SprintLandingPage'));
+const ChallengeActionSetup = lazyWithRetry(() => import('./pages/Participant/ChallengeActionSetup'));
+const DiscoverSprints = lazyWithRetry(() => import('./pages/Participant/DiscoverSprints'));
+const ParticipantDashboard = lazyWithRetry(() => import('./pages/Participant/ParticipantDashboard'));
+const SprintView = lazyWithRetry(() => import('./pages/Participant/SprintView'));
+const DaySuccessPage = lazyWithRetry(() => import('./pages/Participant/DaySuccessPage'));
+const AdminDashboard = lazyWithRetry(() => import('./pages/Admin/AdminDashboard'));
+const UserAnalyticsDetail = lazyWithRetry(() => import('./pages/Admin/UserAnalyticsDetail'));
 
-const AdminCoachDetail = lazy(() => import('./pages/Admin/AdminCoachDetail'));
-const AdminUserDetail = lazy(() => import('./pages/Admin/AdminUserDetail'));
-const CreateTrack = lazy(() => import('./pages/Admin/CreateTrack'));
-const EditTrack = lazy(() => import('./pages/Admin/EditTrack'));
-const RoleSelectorPage = lazy(() => import('./pages/Admin/RoleSelectorPage'));
-const TrackDescriptionPage = lazy(() => import('./pages/TrackDescriptionPage'));
-const PublicDiscover = lazy(() => import('./pages/PublicDiscover'));
-const Welcome = lazy(() => import('./pages/Onboarding/Welcome').then(m => ({ default: m.Welcome })));
-const QuizIntro = lazy(() => import('./pages/Onboarding/QuizIntro'));
-const Quiz = lazy(() => import('./pages/Onboarding/Quiz'));
-const RecommendedSprints = lazy(() => import('./pages/Participant/RecommendedSprints'));
-const Profile = lazy(() => import('./pages/Participant/Profile'));
-const CoachProfile = lazy(() => import('./pages/Coach/CoachProfile'));
-const PublicProfile = lazy(() => import('./pages/Participant/PublicProfile'));
-const MySprints = lazy(() => import('./pages/Participant/MySprints'));
-const GrowthDashboard = lazy(() => import('./pages/Participant/GrowthDashboard'));
-const SprintInviteLanding = lazy(() => import('./pages/Participant/SprintInviteLanding'));
-const PartnerPage = lazy(() => import('./pages/Partner/PartnerPage'));
-const PartnerApply = lazy(() => import('./pages/Partner/PartnerApply'));
-const PartnerDashboard = lazy(() => import('./pages/Partner/PartnerDashboard'));
+const AdminCoachDetail = lazyWithRetry(() => import('./pages/Admin/AdminCoachDetail'));
+const AdminUserDetail = lazyWithRetry(() => import('./pages/Admin/AdminUserDetail'));
+const CreateTrack = lazyWithRetry(() => import('./pages/Admin/CreateTrack'));
+const EditTrack = lazyWithRetry(() => import('./pages/Admin/EditTrack'));
+const RoleSelectorPage = lazyWithRetry(() => import('./pages/Admin/RoleSelectorPage'));
+const TrackDescriptionPage = lazyWithRetry(() => import('./pages/TrackDescriptionPage'));
+const PublicDiscover = lazyWithRetry(() => import('./pages/PublicDiscover'));
+const Welcome = lazyWithRetry(() => import('./pages/Onboarding/Welcome').then(m => ({ default: m.Welcome })));
+const QuizIntro = lazyWithRetry(() => import('./pages/Onboarding/QuizIntro'));
+const Quiz = lazyWithRetry(() => import('./pages/Onboarding/Quiz'));
+const RecommendedSprints = lazyWithRetry(() => import('./pages/Participant/RecommendedSprints'));
+const Profile = lazyWithRetry(() => import('./pages/Participant/Profile'));
+const CoachProfile = lazyWithRetry(() => import('./pages/Coach/CoachProfile'));
+const PublicProfile = lazyWithRetry(() => import('./pages/Participant/PublicProfile'));
+const MySprints = lazyWithRetry(() => import('./pages/Participant/MySprints'));
+const GrowthDashboard = lazyWithRetry(() => import('./pages/Participant/GrowthDashboard'));
+const SprintInviteLanding = lazyWithRetry(() => import('./pages/Participant/SprintInviteLanding'));
+const PartnerPage = lazyWithRetry(() => import('./pages/Partner/PartnerPage'));
+const PartnerApply = lazyWithRetry(() => import('./pages/Partner/PartnerApply'));
+const PartnerDashboard = lazyWithRetry(() => import('./pages/Partner/PartnerDashboard'));
 
-const FocusSelector = lazy(() => import('./pages/Onboarding/FocusSelector'));
-const StartHerePage = lazy(() => import('./pages/Onboarding/StartHere'));
-const TrackStarterPage = lazy(() => import('./pages/Onboarding/TrackStarterPage'));
-const TrackStartHerePage = lazy(() => import('./pages/Onboarding/TrackStartHere'));
-const CommitmentFraming = lazy(() => import('./pages/Onboarding/CommitmentFraming'));
-const SprintPayment = lazy(() => import('./pages/Onboarding/SprintPayment'));
-const TheMap = lazy(() => import('./pages/Onboarding/TheMap'));
-const CoachWelcome = lazy(() => import('./pages/Onboarding/CoachWelcome').then(m => ({ default: m.CoachWelcome })));
-const CoachQuizIntro = lazy(() => import('./pages/Onboarding/CoachQuizIntro'));
-const CoachQuiz = lazy(() => import('./pages/Onboarding/CoachQuiz'));
-const CoachOnboardingComplete = lazy(() => import('./pages/Coach/CoachOnboardingComplete'));
-const CoachDashboard = lazy(() => import('./pages/Coach/CoachDashboard'));
-const CoachSprints = lazy(() => import('./pages/Coach/CoachSprints'));
-const CoachParticipants = lazy(() => import('./pages/Coach/CoachParticipants'));
-const CoachEarnings = lazy(() => import('./pages/Coach/CoachEarnings'));
-const CoachImpact = lazy(() => import('./pages/Coach/CoachImpact'));
-const CoachSettings = lazy(() => import('./pages/Coach/Profile/AccountSettings'));
-const CoachEditProfile = lazy(() => import('./pages/Coach/Profile/EditProfile'));
-const SprintPreviewPage = lazy(() => import('./pages/Coach/SprintPreviewPage'));
+const FocusSelector = lazyWithRetry(() => import('./pages/Onboarding/FocusSelector'));
+const StartHerePage = lazyWithRetry(() => import('./pages/Onboarding/StartHere'));
+const TrackStarterPage = lazyWithRetry(() => import('./pages/Onboarding/TrackStarterPage'));
+const TrackStartHerePage = lazyWithRetry(() => import('./pages/Onboarding/TrackStartHere'));
+const CommitmentFraming = lazyWithRetry(() => import('./pages/Onboarding/CommitmentFraming'));
+const SprintPayment = lazyWithRetry(() => import('./pages/Onboarding/SprintPayment'));
+const TheMap = lazyWithRetry(() => import('./pages/Onboarding/TheMap'));
+const CoachWelcome = lazyWithRetry(() => import('./pages/Onboarding/CoachWelcome').then(m => ({ default: m.CoachWelcome })));
+const CoachQuizIntro = lazyWithRetry(() => import('./pages/Onboarding/CoachQuizIntro'));
+const CoachQuiz = lazyWithRetry(() => import('./pages/Onboarding/CoachQuiz'));
+const CoachOnboardingComplete = lazyWithRetry(() => import('./pages/Coach/CoachOnboardingComplete'));
+const CoachDashboard = lazyWithRetry(() => import('./pages/Coach/CoachDashboard'));
+const CoachSprints = lazyWithRetry(() => import('./pages/Coach/CoachSprints'));
+const CoachParticipants = lazyWithRetry(() => import('./pages/Coach/CoachParticipants'));
+const CoachEarnings = lazyWithRetry(() => import('./pages/Coach/CoachEarnings'));
+const CoachImpact = lazyWithRetry(() => import('./pages/Coach/CoachImpact'));
+const CoachSettings = lazyWithRetry(() => import('./pages/Coach/Profile/AccountSettings'));
+const CoachEditProfile = lazyWithRetry(() => import('./pages/Coach/Profile/EditProfile'));
+const SprintPreviewPage = lazyWithRetry(() => import('./pages/Coach/SprintPreviewPage'));
 
-const ImpactDashboard = lazy(() => import('./pages/Participant/Impact/ImpactDashboard'));
-const GrowthRewards = lazy(() => import('./pages/Participant/Impact/GrowthRewards'));
-const Badges = lazy(() => import('./pages/Participant/Impact/Badges'));
-const ReferralSuccess = lazy(() => import('./pages/Participant/Impact/ReferralSuccess'));
-const PaymentSuccess = lazy(() => import('./pages/Participant/PaymentSuccess'));
+const ImpactDashboard = lazyWithRetry(() => import('./pages/Participant/Impact/ImpactDashboard'));
+const GrowthRewards = lazyWithRetry(() => import('./pages/Participant/Impact/GrowthRewards'));
+const Badges = lazyWithRetry(() => import('./pages/Participant/Impact/Badges'));
+const ReferralSuccess = lazyWithRetry(() => import('./pages/Participant/Impact/ReferralSuccess'));
+const PaymentSuccess = lazyWithRetry(() => import('./pages/Participant/PaymentSuccess'));
 
-const AccountSettings = lazy(() => import('./pages/Participant/Profile/AccountSettings'));
-const EditProfile = lazy(() => import('./pages/Participant/Profile/EditProfile'));
-const IdentitySettings = lazy(() => import('./pages/Participant/Profile/IdentitySettings'));
-const SprintSettings = lazy(() => import('./pages/Participant/Profile/SprintSettings'));
-const RiseArchive = lazy(() => import('./pages/Participant/Profile/RiseArchive'));
+const AccountSettings = lazyWithRetry(() => import('./pages/Participant/Profile/AccountSettings'));
+const EditProfile = lazyWithRetry(() => import('./pages/Participant/Profile/EditProfile'));
+const IdentitySettings = lazyWithRetry(() => import('./pages/Participant/Profile/IdentitySettings'));
+const SprintSettings = lazyWithRetry(() => import('./pages/Participant/Profile/SprintSettings'));
+const RiseArchive = lazyWithRetry(() => import('./pages/Participant/Profile/RiseArchive'));
 
-const BuyCoins = lazy(() => import('./pages/Participant/BuyCoins'));
-const NextSprintRecommendation = lazy(() => import('./pages/Participant/NextSprintRecommendation'));
-const ActiveSprintPage = lazy(() => import('./pages/Participant/ActiveSprintPage'));
-const SprintPreview = lazy(() => import('./pages/Participant/SprintPreview'));
-const RiseBlog = lazy(() => import('./pages/Participant/RiseBlog'));
+const BuyCoins = lazyWithRetry(() => import('./pages/Participant/BuyCoins'));
+const NextSprintRecommendation = lazyWithRetry(() => import('./pages/Participant/NextSprintRecommendation'));
+const ActiveSprintPage = lazyWithRetry(() => import('./pages/Participant/ActiveSprintPage'));
+const SprintPreview = lazyWithRetry(() => import('./pages/Participant/SprintPreview'));
+const RiseBlog = lazyWithRetry(() => import('./pages/Participant/RiseBlog'));
 
 const PageLoader: React.FC = () => (
   <div className="flex items-center justify-center min-h-[50vh] w-full">
@@ -96,16 +126,38 @@ const ParticipantHome: React.FC = () => {
       setHasActive(false);
       return;
     }
-    const unsub = sprintService.subscribeToUserEnrollments(user.id, (enrollments) => {
-      const active = enrollments.some(e => {
-        if (e.status !== 'active') return false;
-        if (e.completed_at) return false;
-        const allDaysCompleted = Array.isArray(e.progress) && e.progress.length > 0 && e.progress.every((p: any) => p.completed);
-        return !allDaysCompleted;
+    let resolved = false;
+    const timeout = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        setHasActive(false);
+      }
+    }, 5000);
+
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = sprintService.subscribeToUserEnrollments(user.id, (enrollments = []) => {
+        resolved = true;
+        clearTimeout(timeout);
+        const active = (Array.isArray(enrollments) ? enrollments : []).some(e => {
+          if (!e || e.status !== 'active') return false;
+          if (e.completed_at) return false;
+          const allDaysCompleted = Array.isArray(e.progress) && e.progress.length > 0 && e.progress.every((p: any) => p?.completed);
+          return !allDaysCompleted;
+        });
+        setHasActive(active);
       });
-      setHasActive(active);
-    });
-    return () => unsub();
+    } catch (err) {
+      console.error('[ParticipantHome] Failed to subscribe to enrollments:', err);
+      resolved = true;
+      clearTimeout(timeout);
+      setHasActive(false);
+    }
+
+    return () => {
+      clearTimeout(timeout);
+      if (typeof unsub === 'function') unsub();
+    };
   }, [user]);
 
   if (hasActive === null) {
@@ -113,6 +165,13 @@ const ParticipantHome: React.FC = () => {
   }
 
   return hasActive ? <ActiveSprintPage /> : <NextSprintRecommendation />;
+};
+
+const DashboardRedirect: React.FC<{ activeRole: UserRole }> = ({ activeRole }) => {
+  if (activeRole === UserRole.COACH) return <Navigate to="/coach/dashboard" replace />;
+  if (activeRole === UserRole.ADMIN) return <Navigate to="/admin/dashboard" replace />;
+  if (activeRole === UserRole.PARTNER) return <Navigate to="/partner/dashboard" replace />;
+  return <ParticipantHome />;
 };
 
 interface ProtectedRouteProps {
@@ -194,10 +253,7 @@ export const AppRoutes: React.FC = () => {
         {/* Authenticated Dashboard Core */}
         <Route path="/dashboard" element={
           <ProtectedRoute roles={[UserRole.COACH, UserRole.PARTICIPANT, UserRole.ADMIN, UserRole.PARTNER]}>
-            {activeRole === UserRole.COACH && <Navigate to="/coach/dashboard" replace />}
-            {activeRole === UserRole.ADMIN && <Navigate to="/admin/dashboard" replace />}
-            {activeRole === UserRole.PARTNER && <Navigate to="/partner/dashboard" replace />}
-            {(activeRole === UserRole.PARTICIPANT || activeRole === UserRole.PARTNER) && <ParticipantHome />}
+            <DashboardRedirect activeRole={activeRole} />
           </ProtectedRoute>
         } />
         

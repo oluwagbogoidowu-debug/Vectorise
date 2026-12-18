@@ -537,6 +537,12 @@ Sitemap: ${baseUrl}/sitemap.xml`;
       : path.join(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*all', (req, res) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|jpg|jpeg|webp|svg|ico|woff2?|ttf|json)$/i.test(req.path)
+      ) {
+        return res.status(404).end('Not found');
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

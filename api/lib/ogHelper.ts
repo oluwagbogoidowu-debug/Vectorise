@@ -471,11 +471,11 @@ export function injectOgMetaIntoHtml({
   if (/<title>[\s\S]*?<\/title>/i.test(cleanedHtml)) {
     return cleanedHtml.replace(
       /<title>[\s\S]*?<\/title>/i,
-      `<title>${fullPageTitle}</title>${ogTags}`
+      () => `<title>${fullPageTitle}</title>${ogTags}`
     );
   }
 
-  return cleanedHtml.replace('</head>', `<title>${fullPageTitle}</title>${ogTags}\n</head>`);
+  return cleanedHtml.replace('</head>', () => `<title>${fullPageTitle}</title>${ogTags}\n</head>`);
 }
 
 export function getRequestBaseUrl(req: any): { baseUrl: string; fullUrl: string } {

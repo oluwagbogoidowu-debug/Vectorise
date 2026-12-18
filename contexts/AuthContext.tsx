@@ -35,19 +35,28 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<User | Coach | Participant | Admin | null>(() => {
     try {
       const cached = localStorage.getItem('vectorise_cached_user');
-      return cached ? JSON.parse(cached) : null;
+      if (!cached) return null;
+      const parsed = JSON.parse(cached);
+      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed;
+      }
+      localStorage.removeItem('vectorise_cached_user');
+      return null;
     } catch {
       return null;
     }
   });
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
     const stored = localStorage.getItem('vectorise_active_role');
-    return (stored as UserRole) || UserRole.PARTICIPANT;
+    const validRoles = Object.values(UserRole) as string[];
+    return stored && validRoles.includes(stored) ? (stored as UserRole) : UserRole.PARTICIPANT;
   });
   const [loading, setLoading] = useState(() => {
     try {
       const cached = localStorage.getItem('vectorise_cached_user');
-      return cached ? false : true;
+      if (!cached) return true;
+      const parsed = JSON.parse(cached);
+      return !(parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && parsed.id.trim());
     } catch {
       return true;
     }

@@ -1020,7 +1020,7 @@ const ParticipantDashboard: React.FC = () => {
   const isEligibleForCoachRequest = useMemo(() => {
     if (user?.role === UserRole.COACH) return true;
     return enrichedSprints.some(item => 
-      item.sprint?.audience && item.sprint.audience.includes('Coach')
+      Array.isArray(item.sprint?.audience) && item.sprint.audience.includes('Coach')
     );
   }, [user, enrichedSprints]);
 
@@ -1168,7 +1168,7 @@ const ParticipantDashboard: React.FC = () => {
             } else {
                 const payload = {
                     userId: user.id,
-                    email: user.email.toLowerCase().trim(),
+                    email: (user.email || '').toLowerCase().trim(),
                     sprintId: recommendedNextSprint.id,
                     trackId: recommendedNextSprint.trackId,
                     amount: cashPrice,
@@ -1225,7 +1225,7 @@ const ParticipantDashboard: React.FC = () => {
 
             const payload = {
                 userId: user.id,
-                email: user.email.toLowerCase().trim(),
+                email: (user.email || '').toLowerCase().trim(),
                 sprintId: recommendedNextSprint.id,
                 amount: topupPrice,
                 currency: "NGN",
@@ -1250,7 +1250,7 @@ const ParticipantDashboard: React.FC = () => {
 
             const payload = {
                 userId: user.id,
-                email: user.email.toLowerCase().trim(),
+                email: (user.email || '').toLowerCase().trim(),
                 name: user.name || 'Vectorise User',
                 amount: selectedPkg.price,
                 currency: "NGN",

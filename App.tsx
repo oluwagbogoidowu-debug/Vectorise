@@ -203,7 +203,9 @@ const AppContent: React.FC = () => {
       <Toaster position="top-center" richColors visibleToasts={1} />
       {showGlobalHeader && <Header />}
       <main className={showGlobalHeader ? "container mx-auto px-4 md:px-6 lg:px-8" : ""}>
-        <AppRoutes />
+        <ErrorBoundary resetKey={location.pathname}>
+          <AppRoutes />
+        </ErrorBoundary>
       </main>
       {showParticipantNav && <BottomNavigation />}
       <NotificationManager />

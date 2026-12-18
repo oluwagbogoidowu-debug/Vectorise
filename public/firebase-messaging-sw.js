@@ -95,7 +95,7 @@ self.addEventListener('push', (event) => {
 });
 
 // 3. PWA Cache Management & Fetching Logic
-const CACHE_NAME = 'vectorise-v5';
+const CACHE_NAME = 'vectorise-v6';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -140,16 +140,22 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Bypass interception for real-time Firebase actions, external user images, etc.
+  // Only intercept same-origin requests
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Bypass interception for APIs, Vite dev modules, and TypeScript sources
   if (
     url.pathname.startsWith('/api/') ||
-    url.hostname.includes('firestore.googleapis.com') || 
-    url.hostname.includes('firebase.io') ||
-    url.hostname.includes('lh3.googleusercontent.com') ||
-    url.hostname.includes('picsum.photos') ||
-    url.hostname.includes('unsplash.com') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.endsWith('.ts') ||
+    url.pathname.endsWith('.tsx') ||
     url.pathname.includes('generateContent') ||
-    url.hostname.includes('fcm.googleapis.com')
+    url.searchParams.has('t') ||
+    url.searchParams.has('v') ||
+    url.searchParams.has('import')
   ) {
     return;
   }
@@ -169,34 +175,62 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => {
           console.log('[Service Worker] Navigation request failed; serving index.html fallback from cache');
-          return caches.match('/index.html') || caches.match('/');
+          return caches.match('/index.html').then((cached) => {
+            if (cached) return cached;
+            return caches.match('/').then((rootCached) => rootCached || Response.error());
+          });
         })
     );
     return;
   }
 
-  // 2. CACHE-FIRST for Static UI Assets (JS bundles, CSS styles, locally hosted fonts, images)
-  const isStaticAsset = 
-    url.pathname.startsWith('/assets/') || 
-    url.pathname.endsWith('.js') || 
-    url.pathname.endsWith('.css') || 
-    url.pathname.endsWith('.woff2') || 
-    url.pathname.endsWith('.woff') || 
-    url.pathname.endsWith('.ttf') || 
-    url.pathname.endsWith('.png') || 
-    url.pathname.endsWith('.jpg') || 
-    url.pathname.endsWith('.jpeg') || 
-    url.pathname.endsWith('.svg') || 
-    url.pathname.endsWith('.json') || 
+  // 2. NETWORK-FIRST for JS/CSS bundles so deploys never serve mismatched stale chunks
+  const isCodeAsset =
+    url.pathname.startsWith('/assets/') && (url.pathname.endsWith('.js') || url.pathname.endsWith('.mjs') || url.pathname.endsWith('.css')) ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.mjs') ||
+    url.pathname.endsWith('.css');
+
+  if (isCodeAsset) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          const contentType = networkResponse.headers.get('content-type') || '';
+          // Only cache real JS/CSS responses, never HTML fallbacks
+          if (networkResponse && networkResponse.status === 200 && !contentType.includes('text/html')) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => {
+          return caches.match(event.request).then((cached) => cached || Response.error());
+        })
+    );
+    return;
+  }
+
+  // 3. CACHE-FIRST only for static non-code assets (fonts, images, manifest, icons)
+  const isMediaAsset =
+    url.pathname.endsWith('.woff2') ||
+    url.pathname.endsWith('.woff') ||
+    url.pathname.endsWith('.ttf') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.jpg') ||
+    url.pathname.endsWith('.jpeg') ||
+    url.pathname.endsWith('.webp') ||
+    url.pathname.endsWith('.svg') ||
+    url.pathname.endsWith('.json') ||
     url.pathname.endsWith('.ico');
 
-  if (isStaticAsset) {
+  if (isMediaAsset) {
     event.respondWith(
       caches.match(event.request).then((cachedResponse) => {
         if (cachedResponse) {
           return cachedResponse;
         }
-
         return fetch(event.request).then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const responseToCache = networkResponse.clone();
@@ -205,43 +239,10 @@ self.addEventListener('fetch', (event) => {
             });
           }
           return networkResponse;
-        }).catch((err) => {
-          console.error('[Service Worker] Failed to fetch static asset:', url.pathname, err);
-          // Return graceful fallbacks instead of crashing
-          if (url.pathname.endsWith('.js')) {
-            return new Response('console.warn("Offline: JS asset failed to load gracefully.");', {
-              headers: { 'Content-Type': 'application/javascript' }
-            });
-          }
-          if (url.pathname.endsWith('.css')) {
-            return new Response('/* Offline: CSS asset failed to load gracefully. */', {
-              headers: { 'Content-Type': 'text/css' }
-            });
-          }
-          throw err;
-        });
+        }).catch(() => Response.error());
       })
     );
-    return;
   }
-
-  // 3. DEFAULT: Cache-First for all other static request paths
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request).then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      });
-    })
-  );
 });
 
 // 4. Notification Action Clicks
