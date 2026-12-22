@@ -8,6 +8,7 @@ import CustomSelect from '../../components/CustomSelect';
 import { sprintService } from '../../services/sprintService';
 import { userService } from '../../services/userService';
 import { resolveVersionNumberForEnrollment, mergeSprintWithVersionSnapshot, getSprintActionStepSummary } from '../../src/utils/sprintVersionUtils';
+import { sortSprintsByMostRecent } from '../../utils/sprintUtils';
 import { chatService } from '../../services/chatService';
 import { notificationService } from '../../services/notificationService';
 import { db } from '../../services/firebase';
@@ -664,7 +665,7 @@ export const CoachParticipants: React.FC = () => {
                     }
                 }
 
-                setAllExperiences(availableSprints);
+                setAllExperiences(sortSprintsByMostRecent(availableSprints));
 
                 if (enrollments.length === 0) {
                     setAllEnrollments([]);

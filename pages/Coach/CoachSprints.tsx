@@ -11,6 +11,7 @@ import CustomSelect from '../../components/CustomSelect';
 import CreateTypeModal from '../../components/CreateTypeModal';
 import SprintReviewsModal from '../../components/SprintReviewsModal';
 import { CHALLENGE_TYPES, CHALLENGE_CATEGORIES } from '../../constants/sprintConstants';
+import { sortSprintsByMostRecent } from '../../utils/sprintUtils';
 
 const IGNITE_COLORS = [
   { hex: '#111827', name: 'Charcoal' },
@@ -1528,12 +1529,7 @@ const CoachSprints: React.FC = () => {
     else if (filter === 'draft') filtered = tFiltered.filter(s =>
                                  s.approvalStatus === 'draft');
     
-    return [...filtered].sort((a, b) =>
-                                 {
-      const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
-      const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
-      return timeB - timeA;
-    });
+    return sortSprintsByMostRecent(filtered);
   }, [tFiltered, filter]);
 
   const handleDelete = async (id: string) =>

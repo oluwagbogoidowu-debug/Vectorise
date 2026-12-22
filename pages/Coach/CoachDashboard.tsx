@@ -7,6 +7,7 @@ import { notificationService } from '../../services/notificationService';
 import { userService } from '../../services/userService';
 import { Sprint, Notification, Review, UserRole } from '../../types';
 import { triggerHaptic, hapticPatterns } from '../../utils/haptics';
+import { sortSprintsByMostRecent } from '../../utils/sprintUtils';
 import LocalLogo from '../../components/LocalLogo';
 import CreateTypeModal from '../../components/CreateTypeModal';
 import CoachSprintAnalyticsModal from '../../components/CoachSprintAnalyticsModal';
@@ -73,7 +74,7 @@ const CoachDashboard: React.FC = () => {
                   fetched = await sprintService.getCoachSprints(user.id);
               }
               
-              setMySprints(fetched);
+              setMySprints(sortSprintsByMostRecent(fetched));
               
               const sprintIds = fetched.map(s => s.id).filter(id => !!id);
               

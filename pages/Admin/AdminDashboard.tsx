@@ -8,6 +8,7 @@ import { analyticsService } from '../../services/analyticsService';
 import { quoteService } from '../../services/quoteService';
 import { partnerService } from '../../services/partnerService';
 import { analyticsTracker } from '../../services/analyticsTracker';
+import { sortSprintsByMostRecent } from '../../utils/sprintUtils';
 import { db } from '../../services/firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import Button from '../../components/Button';
@@ -121,12 +122,7 @@ export default function AdminDashboard() {
     useEffect(() => {
         fetchPulse();
         const unsubscribeSprints = sprintService.subscribeToAdminSprints((data) => {
-            const sorted = [...data].sort((a, b) => {
-                const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
-                const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
-                return timeB - timeA;
-            });
-            setSprints(sorted);
+            setSprints(sortSprintsByMostRecent(data));
         });
         const unsubscribeTracks = trackService.subscribeToTracks((data: Track[]) => {
             setTracks(data);

@@ -6,6 +6,7 @@ import { sanitizeData, safeJSONStringify, userService } from './userService';
 import { userIdentificationService } from './userIdentificationService';
 import { ensureSeedBlogsInFirestore } from './blogService';
 import { getSprintActionStepSummary, hasActionStepCountChanged, resolveVersionNumberForEnrollment, mergeSprintWithVersionSnapshot } from '../src/utils/sprintVersionUtils';
+import { parseSprintTimestampMs, getSprintRecencyMs, sortSprintsByMostRecent } from '../utils/sprintUtils';
 
 const cleanDetailsData = (raw: any): any => {
     const sanitized = sanitizeData(raw);
@@ -678,7 +679,33 @@ export const deduplicateSprintsById = (sprints: Sprint[]): Sprint[] => {
                 map.set(s.id, s);
             } else {
                 const existing = map.get(s.id)!;
-                map.set(s.id, { ...existing, ...s });
+                const existingMs = getSprintRecencyMs(existing);
+                const incomingMs = getSprintRecencyMs(s);
+                const merged: Sprint = existingMs > incomingMs
+                    ? { ...s, ...existing }
+                    : { ...existing, ...s };
+
+                const existingUpdatedMs = parseSprintTimestampMs(existing.updatedAt);
+                const incomingUpdatedMs = parseSprintTimestampMs(s.updatedAt);
+                if (existingUpdatedMs > 0 || incomingUpdatedMs > 0) {
+                    merged.updatedAt = existingUpdatedMs >= incomingUpdatedMs ? existing.updatedAt : s.updatedAt;
+                }
+
+                const existingVersionUpdatedMs = parseSprintTimestampMs(existing.versionUpdatedAt);
+                const incomingVersionUpdatedMs = parseSprintTimestampMs(s.versionUpdatedAt);
+                if (existingVersionUpdatedMs > 0 || incomingVersionUpdatedMs > 0) {
+                    merged.versionUpdatedAt = existingVersionUpdatedMs >= incomingVersionUpdatedMs ? existing.versionUpdatedAt : s.versionUpdatedAt;
+                }
+
+                const existingCreatedMs = parseSprintTimestampMs(existing.createdAt);
+                const incomingCreatedMs = parseSprintTimestampMs(s.createdAt);
+                if (existingCreatedMs > 0 && incomingCreatedMs > 0) {
+                    merged.createdAt = existingCreatedMs <= incomingCreatedMs ? existing.createdAt : s.createdAt;
+                } else if (existingCreatedMs > 0 || incomingCreatedMs > 0) {
+                    merged.createdAt = existingCreatedMs > 0 ? existing.createdAt : s.createdAt;
+                }
+
+                map.set(s.id, merged);
             }
         }
     }
@@ -1185,7 +1212,7 @@ export const sprintService = {
                 }
             }
         });
-        const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
         cachedCoachSprintsMap.set(coachId, { data: resolved, cachedAt: Date.now() });
         return resolved;
     },
@@ -1209,14 +1236,14 @@ export const sprintService = {
             }
         });
         const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
-        const filtered = resolved.filter(s => 
+        const filtered = sortSprintsByMostRecent(resolved.filter(s => 
             s.sprintType === 'Foundational' || 
             s.sprintType === 'Fundamentals' || 
             s.sprintType === 'Core' || 
             s.sprintType === 'Expert' || 
             s.category === 'Core Platform Sprint' || 
             s.category === 'Growth Fundamentals'
-        );
+        ));
         cachedAdminCoachSprints = { data: filtered, cachedAt: Date.now() };
         return filtered;
     },
@@ -1240,7 +1267,7 @@ export const sprintService = {
                     }
                 }
             });
-            const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
             if (coachId) {
                 cachedCoachSprintsMap.set(coachId, { data: resolved, cachedAt: Date.now() });
             }
@@ -1271,7 +1298,7 @@ export const sprintService = {
                 }
             }
         });
-        const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
         cachedAdminSprints = { data: resolved, cachedAt: Date.now() };
         return resolved;
     },
@@ -1295,7 +1322,7 @@ export const sprintService = {
                     }
                 }
             });
-            const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
             cachedAdminSprints = { data: resolved, cachedAt: Date.now() };
             callback(resolved);
         }, (error) => {
@@ -1485,14 +1512,30 @@ export const sprintService = {
     resolveSprintsList: async (sprints: Sprint[]): Promise<Sprint[]> => {
         const uniqueInputs = deduplicateSprintsById(sprints);
         const results = uniqueInputs.map((s) => {
-            if (sprintCache[s.id]) {
-                return sprintCache[s.id];
+            const cached = sprintCache[s.id];
+            if (cached) {
+                const cachedMs = getSprintRecencyMs(cached);
+                const incomingMs = getSprintRecencyMs(s);
+                if (incomingMs > cachedMs || cachedMs === 0) {
+                    const deserialized = deserializeSprint(s);
+                    const merged = {
+                        ...cached,
+                        ...deserialized,
+                        dailyContent:
+                            Array.isArray(deserialized.dailyContent) && deserialized.dailyContent.length > 0
+                                ? deserialized.dailyContent
+                                : cached.dailyContent,
+                    };
+                    sprintCache[s.id] = merged;
+                    return merged;
+                }
+                return cached;
             }
             const deserialized = deserializeSprint(s);
             sprintCache[s.id] = deserialized;
             return deserialized;
         });
-        return results;
+        return sortSprintsByMostRecent(results);
     },
 
     _writeSubcollections: async (sprintId: string, sprintData: any) => {
@@ -1516,9 +1559,12 @@ export const sprintService = {
             // Ensure parent category documents exist in background (non-blocking)
             ensureExperienceCategoryDocs().catch(() => {});
 
-            // Immediately sync memory & localStorage cache for instant responsiveness
+            // Immediately sync memory, list, & localStorage caches for instant responsiveness
             const updatedSprintObj = { ...sprintData, id: sprintId, updatedAt: detailsData.updatedAt };
             sprintCache[sprintId] = updatedSprintObj;
+            cachedAdminSprints = null;
+            cachedAdminCoachSprints = null;
+            cachedCoachSprintsMap.clear();
             try {
                 localStorage.setItem(`vectorise_sprint_cache_${sprintId}`, safeJSONStringify(updatedSprintObj));
             } catch (err) {}

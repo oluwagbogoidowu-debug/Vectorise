@@ -1145,3 +1145,84 @@ export function doesPreviewEnrollmentRequirePayment(
     const { isPaidSprint } = getSprintPaymentMode(sprint);
     return isPaidSprint;
 }
+
+/**
+ * Safely parses a timestamp value (ISO/date string, epoch ms/seconds number, Date,
+ * Firestore Timestamp with toDate(), or plain { seconds, nanoseconds } / { _seconds } object)
+ * into epoch milliseconds. Returns 0 for missing or invalid values.
+ */
+export const parseSprintTimestampMs = (value: unknown): number => {
+    if (value === null || value === undefined || value === '') return 0;
+
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value) || value <= 0) return 0;
+        // Convert seconds-based Unix epochs (pre-year 33658 in seconds, < 1e12) to ms
+        return value < 1e12 ? value * 1000 : value;
+    }
+
+    if (value instanceof Date) {
+        const ms = value.getTime();
+        return Number.isFinite(ms) ? ms : 0;
+    }
+
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) return 0;
+        if (/^\d+$/.test(trimmed)) {
+            const num = Number(trimmed);
+            if (!Number.isFinite(num) || num <= 0) return 0;
+            return num < 1e12 ? num * 1000 : num;
+        }
+        const parsed = Date.parse(trimmed);
+        return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    if (typeof value === 'object') {
+        const obj = value as { toDate?: () => Date; seconds?: unknown; nanoseconds?: unknown; _seconds?: unknown; _nanoseconds?: unknown };
+        if (typeof obj.toDate === 'function') {
+            try {
+                const d = obj.toDate();
+                if (d instanceof Date && Number.isFinite(d.getTime())) {
+                    return d.getTime();
+                }
+            } catch {
+                return 0;
+            }
+        }
+        const rawSec = obj.seconds ?? obj._seconds;
+        if (typeof rawSec === 'number' && Number.isFinite(rawSec)) {
+            const rawNano = obj.nanoseconds ?? obj._nanoseconds;
+            const nanoMs = typeof rawNano === 'number' && Number.isFinite(rawNano) ? Math.floor(rawNano / 1e6) : 0;
+            return rawSec * 1000 + nanoMs;
+        }
+    }
+
+    return 0;
+};
+
+/**
+ * Returns the most recent valid timestamp (in ms) across a sprint's modified and created fields.
+ */
+export const getSprintRecencyMs = (sprint?: Partial<Sprint> | null): number => {
+    if (!sprint) return 0;
+    const updatedMs = parseSprintTimestampMs((sprint as any).updatedAt);
+    const versionUpdatedMs = parseSprintTimestampMs((sprint as any).versionUpdatedAt);
+    const createdMs = parseSprintTimestampMs((sprint as any).createdAt);
+    return Math.max(updatedMs, versionUpdatedMs, createdMs, 0);
+};
+
+/**
+ * Returns a new array of sprints sorted descending by most recently modified or created.
+ */
+export const sortSprintsByMostRecent = <T extends Partial<Sprint>>(sprints: T[]): T[] => {
+    return [...sprints].sort((a, b) => {
+        const recencyDiff = getSprintRecencyMs(b) - getSprintRecencyMs(a);
+        if (recencyDiff !== 0) return recencyDiff;
+
+        const createdDiff = parseSprintTimestampMs(b?.createdAt) - parseSprintTimestampMs(a?.createdAt);
+        if (createdDiff !== 0) return createdDiff;
+
+        return String(a?.title || '').localeCompare(String(b?.title || ''));
+    });
+};
+
