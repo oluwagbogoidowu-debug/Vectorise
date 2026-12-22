@@ -3016,6 +3016,12 @@ const EditSprint: React.FC = () => {
       return;
     }
 
+    const parsedDuration = Math.floor(Number(editSettings.duration));
+    if (!Number.isFinite(parsedDuration) || parsedDuration < 1) {
+      toast.error('Please enter a valid number of Moves (at least 1).');
+      return;
+    }
+
     setSettingsSaveStatus('saving');
 
     const normalizedComingSoon = Boolean(editSettings.isComingSoon);
@@ -3023,6 +3029,7 @@ const EditSprint: React.FC = () => {
     const normalizedLimitedSlots = normalizedComingSoon && normalizedPreReg ? Boolean(editSettings.hasLimitedSlots) : false;
 
     const isFreePricing = editSettings.pricingType === 'free';
+    const newDuration = parsedDuration;
 
     // 2. Prepare updated data
     let updatedSprintData: Partial<Sprint> = {
@@ -3042,7 +3049,7 @@ const EditSprint: React.FC = () => {
       pointCost: isFreePricing ? 0 : (editSettings.pointCost ?? 0),
       pricingType: editSettings.pricingType || 'cash',
       previewMode: editSettings.previewMode || 'vectorise',
-      duration: editSettings.duration,
+      duration: newDuration,
       outcomeTag: editSettings.outcomeTag,
       checkInReminder: editSettings.checkInReminder || false,
       checkInReminderDays: editSettings.checkInReminderDays || 7,
@@ -3058,7 +3065,6 @@ const EditSprint: React.FC = () => {
     };
 
     // Handle duration change by adjusting dailyContent array
-    const newDuration = editSettings.duration || 7;
     if (newDuration !== sprint.duration) {
       const currentDailyContent = Array.isArray(sprint.dailyContent) ? [...sprint.dailyContent] : [];
       if (newDuration > currentDailyContent.length) {
@@ -9229,11 +9235,25 @@ const EditSprint: React.FC = () => {
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                                             <div>
                                                 <label className={labelClasses}>Duration (Move)</label>
-                                                <CustomSelect
-                                                    value={editSettings.duration || 7}
-                                                    onChange={val => setEditSettings({...editSettings, duration: Number(val)})}
-                                                    options={[2, 3, 5, 7, 10, 14, 21, 30].map(d => ({ value: d, label: `${d} Continuous Days` }))}
-                                                    className="mt-2"
+                                                <input
+                                                    type="number"
+                                                    min={1}
+                                                    step={1}
+                                                    inputMode="numeric"
+                                                    value={editSettings.duration ?? ''}
+                                                    onChange={e => {
+                                                        const raw = e.target.value;
+                                                        if (raw === '') {
+                                                            setEditSettings({ ...editSettings, duration: undefined });
+                                                            return;
+                                                        }
+                                                        const parsed = parseInt(raw, 10);
+                                                        if (!Number.isNaN(parsed)) {
+                                                            setEditSettings({ ...editSettings, duration: parsed });
+                                                        }
+                                                    }}
+                                                    placeholder="e.g. 7"
+                                                    className={registryInputClasses + " mt-2"}
                                                 />
                                             </div>
                                             <div>
