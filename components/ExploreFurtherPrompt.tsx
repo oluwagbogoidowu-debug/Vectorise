@@ -317,6 +317,11 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
     );
   }
 
+  const hasExplicitTextSize = /\btext-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|\[\d+px\])\b/.test(className);
+  const questionTextClass = hasExplicitTextSize
+    ? `${className} font-normal whitespace-pre-line`
+    : 'text-base leading-[1.6] font-normal text-gray-800 dark:text-gray-200 whitespace-pre-line';
+
   return (
     <div className={wrapperClassName}>
       <FormattedText
@@ -325,25 +330,17 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
         text={formattedMain}
       />
 
-      {/* Explore Further trigger inscribed right after the first question */}
-      <div className="mt-3 flex flex-col items-start w-full">
+      {/* Minimal Explore Further trigger right after the first question */}
+      <div className="mt-2 flex flex-col items-start w-full">
         <button
           type="button"
           onClick={() => setIsOpen((prev) => !prev)}
           aria-expanded={isOpen}
-          className={`inline-flex items-center gap-1.5 ${
-            isFullBleed
-              ? 'px-2.5 py-1 rounded-lg text-[11px] font-extrabold'
-              : 'px-2 py-1 rounded-md text-[10px] font-extrabold'
-          } uppercase tracking-widest transition-all cursor-pointer select-none ${
-            isOpen
-              ? 'bg-gray-200/80 dark:bg-zinc-700/80 text-gray-700 dark:text-zinc-200'
-              : 'bg-gray-100 dark:bg-zinc-800/80 text-gray-400 dark:text-zinc-400 hover:text-primary hover:bg-primary/5'
-          }`}
+          className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-semibold uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors cursor-pointer select-none"
         >
           <span>Explore Further</span>
           <ChevronDown
-            className={`${isFullBleed ? 'w-3.5 h-3.5' : 'w-3 h-3'} transition-transform duration-200 ${
+            className={`w-2.5 h-2.5 transition-transform duration-200 ${
               isOpen ? 'rotate-180' : ''
             }`}
           />
@@ -352,19 +349,17 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
         <AnimatePresence initial={false}>
           {isOpen && (
             <motion.div
-              key="explore-further-card"
-              initial={{ opacity: 0, height: 0, y: -4 }}
-              animate={{ opacity: 1, height: 'auto', y: 0 }}
-              exit={{ opacity: 0, height: 0, y: -4 }}
+              key="explore-further-content"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="w-full max-w-[60ch] overflow-hidden"
             >
               <div
                 tabIndex={total > 1 ? 0 : undefined}
                 onKeyDown={handleKeyDown}
-                className={`mt-2.5 ${
-                  isFullBleed ? 'px-4 py-3.5 rounded-xl' : 'px-3 py-2.5 rounded-lg'
-                } bg-gray-50/90 dark:bg-zinc-800/50 border border-gray-200/70 dark:border-zinc-700/60 focus:outline-none focus:ring-1 focus:ring-gray-300 dark:focus:ring-zinc-600`}
+                className="mt-2 focus:outline-none"
               >
                 <div className={`relative overflow-hidden ${total > 1 ? 'touch-pan-y cursor-grab active:cursor-grabbing' : ''}`}>
                   <AnimatePresence mode="wait" initial={false} custom={direction}>
@@ -381,7 +376,7 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                       dragElastic={0.22}
                       dragMomentum={false}
                       onDragEnd={handleDragEnd}
-                      className="text-xs sm:text-sm font-normal text-gray-700 dark:text-zinc-200 leading-relaxed whitespace-pre-line select-none sm:select-text"
+                      className={`${questionTextClass} select-none sm:select-text`}
                     >
                       {formattedExploreQuestions[safeIndex]}
                     </motion.div>
@@ -389,10 +384,16 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                 </div>
 
                 {total > 1 && (
-                  <div className="mt-2.5 pt-2 border-t border-gray-200/60 dark:border-zinc-700/50 flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-medium text-gray-400 dark:text-zinc-500 tabular-nums">
-                      {safeIndex + 1} / {total}
-                    </span>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => goToIndex(safeIndex - 1)}
+                      disabled={safeIndex === 0}
+                      aria-label="Previous question"
+                      className="p-0.5 text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
 
                     <div className="flex items-center gap-1.5">
                       {formattedExploreQuestions.map((_, idx) => (
@@ -400,36 +401,25 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                           key={idx}
                           type="button"
                           onClick={() => goToIndex(idx)}
-                          aria-label={`Question ${idx + 1} of ${total}`}
-                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                          aria-label={`Question ${idx + 1}`}
+                          className={`h-1 rounded-full transition-all cursor-pointer ${
                             idx === safeIndex
-                              ? 'w-4 bg-gray-500 dark:bg-zinc-300'
-                              : 'w-1.5 bg-gray-300 dark:bg-zinc-600 hover:bg-gray-400 dark:hover:bg-zinc-500'
+                              ? 'w-3.5 bg-gray-500 dark:bg-zinc-300'
+                              : 'w-1 bg-gray-300 dark:bg-zinc-600 hover:bg-gray-400 dark:hover:bg-zinc-500'
                           }`}
                         />
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => goToIndex(safeIndex - 1)}
-                        disabled={safeIndex === 0}
-                        aria-label="Previous question"
-                        className="p-1 rounded-md text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-200 hover:bg-gray-200/60 dark:hover:bg-zinc-700/60 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => goToIndex(safeIndex + 1)}
-                        disabled={safeIndex === total - 1}
-                        aria-label="Next question"
-                        className="p-1 rounded-md text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-200 hover:bg-gray-200/60 dark:hover:bg-zinc-700/60 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => goToIndex(safeIndex + 1)}
+                      disabled={safeIndex === total - 1}
+                      aria-label="Next question"
+                      className="p-0.5 text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
               </div>

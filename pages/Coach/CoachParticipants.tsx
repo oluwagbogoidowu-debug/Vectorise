@@ -1277,18 +1277,18 @@ export const CoachParticipants: React.FC = () => {
                                         Move {viewingSubmission.day} Review
                                     </p>
                                     {((activeReviewContext?.canonicalVersionNumber || 1) > 1 || activeReviewContext?.isFormerVersion) && (
-                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
-                                            activeReviewContext?.isFormerVersion
-                                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                        }`}>
-                                            <span>v{activeReviewContext?.versionNumber || 1}</span>
-                                            <span>•</span>
-                                            <span>{activeReviewContext?.isFormerVersion ? 'Archived Version' : 'Latest Version'}</span>
-                                            {activeReviewContext?.stepCount ? (
-                                                <span>({activeReviewContext.stepCount} Steps)</span>
-                                            ) : null}
-                                        </span>
+                                        <>
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border bg-gray-100 text-gray-700 border-gray-200">
+                                                V{activeReviewContext?.versionNumber || 1}
+                                            </span>
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                                                activeReviewContext?.isFormerVersion
+                                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            }`}>
+                                                {activeReviewContext?.isFormerVersion ? 'Archived' : 'Latest'}
+                                            </span>
+                                        </>
                                     )}
                                 </div>
                             </div>
@@ -2824,15 +2824,18 @@ export const CoachParticipants: React.FC = () => {
                                                                 {e.sprint.title} • {e.completedCount} / {e.sprint.duration || e.progress.length || 5} Moves
                                                             </p>
                                                             {(e.canonicalVersionNumber && e.canonicalVersionNumber > 1) && (
-                                                                <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider border flex items-center gap-1 shadow-xs ${
-                                                                    e.isFormerVersion
-                                                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                                }`}>
-                                                                    <span>v{e.resolvedVersionNumber || 1}</span>
-                                                                    <span>•</span>
-                                                                    <span>{e.isFormerVersion ? 'Archive' : 'Latest'}</span>
-                                                                </span>
+                                                                <>
+                                                                    <span className="text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider border bg-gray-100 text-gray-700 border-gray-200 shadow-xs">
+                                                                        V{e.resolvedVersionNumber || 1}
+                                                                    </span>
+                                                                    <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider border shadow-xs ${
+                                                                        e.isFormerVersion
+                                                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                    }`}>
+                                                                        {e.isFormerVersion ? 'Archived' : 'Latest'}
+                                                                    </span>
+                                                                </>
                                                             )}
                                                             {((e.currentRun && e.currentRun > 1) || (e.runNumber && e.runNumber > 1) || (Array.isArray(e.pastRuns) && e.pastRuns.length > 0)) && (
                                                                 <span className="text-[8px] font-black bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded uppercase tracking-wider border border-purple-100 flex items-center gap-1 shadow-xs">
