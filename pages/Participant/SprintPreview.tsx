@@ -4,6 +4,7 @@ import { Sprint, DailyContent, UserRole, Participant, ParticipantSprint } from '
 import { sprintService } from '../../services/sprintService';
 import { sprintAnalyticsService } from '../../services/sprintAnalyticsService';
 import FormattedText from '../../components/FormattedText';
+import ExploreFurtherPrompt from '../../components/ExploreFurtherPrompt';
 
 import { formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, DualInputState, isStepVisibleForSprint, resolveUserMetadataValue } from '../../src/utils/stepPlaceholderUtils';
 import LocalLogo from '../../components/LocalLogo';
@@ -2691,12 +2692,14 @@ const SprintPreview: React.FC = () => {
                                     <SectionHeading showDot={!isDayCompleted}>
                                         Action Step {getVisibleStepIndexOrder(i)}
                                     </SectionHeading>
-                                    <div className={`text-gray-950 text-xl sm:text-2xl md:text-3xl leading-tight relative ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
-                                        <FormattedText
-                                            className={effectiveInputType === "none" ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : ""}
-                                            text={formatInterpolatedText(effectivePrompt, day1Content, taskInputs, sprint?.dailyContent, undefined, user)}
-                                        />
-                                    </div>
+                                    <ExploreFurtherPrompt
+                                        rawPrompt={effectivePrompt}
+                                        formatText={(seg) => formatInterpolatedText(seg, day1Content, taskInputs, sprint?.dailyContent, undefined, user)}
+                                        isFullBleed
+                                        resetKey={`${day1Content?.day ?? 1}-${i}-${stepVerIdx}`}
+                                        wrapperClassName={`text-gray-950 text-xl sm:text-2xl md:text-3xl leading-tight relative ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}
+                                        className={effectiveInputType === "none" ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : ""}
+                                    />
                                     {effectiveFootnote && (
                                         <div className="mb-6 text-left text-emerald-600 font-bold text-xs leading-relaxed animate-fade-in">
                                             <FormattedText className="text-xs font-bold text-emerald-600" text={formatInterpolatedText(effectiveFootnote, day1Content, taskInputs, sprint?.dailyContent, undefined, user)} />

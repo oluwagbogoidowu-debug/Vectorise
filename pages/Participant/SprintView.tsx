@@ -24,6 +24,7 @@ import { doc, updateDoc, onSnapshot } from "firebase/firestore";
 import { toast } from "sonner";
 import { db } from "../../services/firebase";
 import FormattedText from "../../components/FormattedText";
+import ExploreFurtherPrompt from "../../components/ExploreFurtherPrompt";
 import PagedSprintDescription from "../../components/PagedSprintDescription";
 import { formatInterpolatedText, compileCumulativeProgressReportNote, compileProgressReportMoveEntries, ProgressReportMoveEntry, resolveTaskHintForUser, resolveStepVersionIndex, getStepVersionValue, getStepInputType, getStepPollOptions, getAllStepPollOptions, getStepPollLabelOptions, isStepOrSubStepPoll, parsePollLinkInfo, resolveProgressiveStepSelections, StepPlaceholderMode, parsePlaceholderMode, getExplicitLinkedSteps, isMainActiveForStep, parseDualInputState, serializeDualInputState, replaceOptionInLinkedSourceAnswer, isStepVisibleForSprint, findMetadataSourceStepAcrossSprints, MetadataInterventionStepConfig, extractRequiredReceiveMetadataFromStep, resolveUserMetadataValue } from "../../src/utils/stepPlaceholderUtils";
 import CustomSelect from "../../components/CustomSelect";
@@ -6439,13 +6440,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                   Action Step {getVisibleStepIndexOrder(i)}
                                 </SectionHeading>
 
-                              <div className={`text-gray-950 leading-tight ${effectiveInputType === "none" ? (activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5]' : 'text-lg sm:text-xl md:text-2xl leading-relaxed') : (activeFullBleed ? 'text-[18px]' : 'text-[18px] leading-relaxed')} ${dayContent?.taskFootnotes?.[i] ? 'mb-3' : 'mb-6'}`}>
-                                <FormattedText
-                                  boldQuestions
-                                  className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
-                                  text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
-                                />
-                              </div>
+                              <ExploreFurtherPrompt
+                                rawPrompt={effectivePrompt}
+                                formatText={(seg) => formatInterpolatedText(seg, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
+                                boldQuestions
+                                isFullBleed={activeFullBleed}
+                                resetKey={`${dayContent?.day ?? 0}-${i}-${stepVerIdx}`}
+                                wrapperClassName={`text-gray-950 leading-tight ${effectiveInputType === "none" ? (activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5]' : 'text-lg sm:text-xl md:text-2xl leading-relaxed') : (activeFullBleed ? 'text-[18px]' : 'text-[18px] leading-relaxed')} ${dayContent?.taskFootnotes?.[i] ? 'mb-3' : 'mb-6'}`}
+                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
+                              />
 
                               {effectiveFootnote && (
                                 <div className="mb-6 flex flex-col gap-4">
@@ -7604,13 +7607,15 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
                           return (
                             <>
-                              <div className={`text-gray-950 leading-tight ${activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'} ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}>
-                                <FormattedText
-                                  boldQuestions
-                                  className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
-                                  text={formatInterpolatedText(effectivePrompt, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
-                                />
-                              </div>
+                              <ExploreFurtherPrompt
+                                rawPrompt={effectivePrompt}
+                                formatText={(seg) => formatInterpolatedText(seg, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress, participantSubject)}
+                                boldQuestions
+                                isFullBleed={activeFullBleed}
+                                resetKey={`${dayContent?.day ?? 0}-single-${stepVerIdx}`}
+                                wrapperClassName={`text-gray-950 leading-tight ${activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'} ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}
+                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
+                              />
                               {effectiveFootnote && (
                                 <div className="mb-6 flex flex-col gap-4">
                                   <div className={`text-left text-emerald-600 font-bold leading-relaxed animate-fade-in text-xs`}>
