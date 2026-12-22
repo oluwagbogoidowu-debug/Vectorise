@@ -317,11 +317,6 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
     );
   }
 
-  const hasExplicitTextSize = /\btext-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|\[\d+px\])\b/.test(className);
-  const questionTextClass = hasExplicitTextSize
-    ? `${className} font-normal whitespace-pre-line`
-    : 'text-base leading-[1.6] font-normal text-gray-800 dark:text-gray-200 whitespace-pre-line';
-
   return (
     <div className={wrapperClassName}>
       <FormattedText
@@ -378,9 +373,13 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                       dragElastic={0.22}
                       dragMomentum={false}
                       onDragEnd={handleDragEnd}
-                      className={`${questionTextClass} select-none sm:select-text`}
+                      className="select-none sm:select-text"
                     >
-                      {formattedExploreQuestions[safeIndex]}
+                      <FormattedText
+                        boldQuestions
+                        className={className}
+                        text={formattedExploreQuestions[safeIndex]}
+                      />
                     </motion.div>
                   </AnimatePresence>
                 </div>
