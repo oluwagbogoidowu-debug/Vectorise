@@ -331,20 +331,22 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
       />
 
       {/* Minimal Explore Further trigger right after the first question */}
-      <div className="mt-2 flex flex-col items-start w-full">
-        <button
-          type="button"
-          onClick={() => setIsOpen((prev) => !prev)}
-          aria-expanded={isOpen}
-          className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-semibold uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors cursor-pointer select-none"
-        >
-          <span>Explore Further</span>
-          <ChevronDown
-            className={`w-2.5 h-2.5 transition-transform duration-200 ${
-              isOpen ? 'rotate-180' : ''
-            }`}
-          />
-        </button>
+      <div className="mt-2 flex flex-col w-full">
+        <div className="flex justify-end w-full">
+          <button
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            aria-expanded={isOpen}
+            className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-semibold uppercase tracking-widest text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors cursor-pointer select-none"
+          >
+            <span>Explore Further</span>
+            <ChevronDown
+              className={`w-2.5 h-2.5 transition-transform duration-200 ${
+                isOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
 
         <AnimatePresence initial={false}>
           {isOpen && (

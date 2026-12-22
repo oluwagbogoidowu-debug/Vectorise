@@ -196,6 +196,38 @@ const cleanupLegacySprintDocs = async (itemId: string): Promise<void> => {
     }
 };
 
+const mergeSprintByRecency = (existing: any, incoming: any): any => {
+    if (!existing) return incoming;
+    if (!incoming) return existing;
+    const existingMs = getSprintRecencyMs(existing);
+    const incomingMs = getSprintRecencyMs(incoming);
+    const merged: any = existingMs > incomingMs
+        ? { ...incoming, ...existing }
+        : { ...existing, ...incoming };
+
+    const existingUpdatedMs = parseSprintTimestampMs(existing.updatedAt);
+    const incomingUpdatedMs = parseSprintTimestampMs(incoming.updatedAt);
+    if (existingUpdatedMs > 0 || incomingUpdatedMs > 0) {
+        merged.updatedAt = existingUpdatedMs >= incomingUpdatedMs ? existing.updatedAt : incoming.updatedAt;
+    }
+
+    const existingVersionUpdatedMs = parseSprintTimestampMs(existing.versionUpdatedAt);
+    const incomingVersionUpdatedMs = parseSprintTimestampMs(incoming.versionUpdatedAt);
+    if (existingVersionUpdatedMs > 0 || incomingVersionUpdatedMs > 0) {
+        merged.versionUpdatedAt = existingVersionUpdatedMs >= incomingVersionUpdatedMs ? existing.versionUpdatedAt : incoming.versionUpdatedAt;
+    }
+
+    const existingCreatedMs = parseSprintTimestampMs(existing.createdAt);
+    const incomingCreatedMs = parseSprintTimestampMs(incoming.createdAt);
+    if (existingCreatedMs > 0 && incomingCreatedMs > 0) {
+        merged.createdAt = existingCreatedMs <= incomingCreatedMs ? existing.createdAt : incoming.createdAt;
+    } else if (existingCreatedMs > 0 || incomingCreatedMs > 0) {
+        merged.createdAt = existingCreatedMs > 0 ? existing.createdAt : incoming.createdAt;
+    }
+
+    return merged;
+};
+
 export const migrateAllSprintsToExperiences = async (): Promise<void> => {
     if (isMigrationRunning || hasMigratedSession) return;
     isMigrationRunning = true;
@@ -204,6 +236,8 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
         await ensureExperienceCategoryDocs().catch(() => {});
 
         const allItemIds = new Set<string>();
+        const legacyItemIds = new Set<string>();
+        const canonicalPathsMap = new Map<string, Set<string>>();
         const sprintDocsMap: Record<string, any> = {};
 
         // 1. Scan collectionGroup('sprintdetails')
@@ -213,7 +247,16 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
                 const parentId = d.ref.parent?.parent?.id;
                 if (parentId && !EXPERIENCE_DOC_NAMES.includes(parentId as any)) {
                     allItemIds.add(parentId);
-                    sprintDocsMap[parentId] = { ...(sprintDocsMap[parentId] || {}), ...sanitizeData(d.data()), id: parentId };
+                    const path = d.ref.path;
+                    const match = path.match(/^experiences\/(Sprint|RiseBlog|Ignite|Challenge)\/items\/[^/]+\/sprintdetails\/info$/);
+                    if (match) {
+                        const set = canonicalPathsMap.get(parentId) || new Set<string>();
+                        set.add(match[1]);
+                        canonicalPathsMap.set(parentId, set);
+                    } else if (/^sprints\//.test(path) || /^experiences\/[^/]+\/sprintdetails\//.test(path)) {
+                        legacyItemIds.add(parentId);
+                    }
+                    sprintDocsMap[parentId] = mergeSprintByRecency(sprintDocsMap[parentId], { ...sanitizeData(d.data()), id: parentId });
                 }
             });
         } catch (e) {
@@ -227,7 +270,11 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
                 const parentId = d.ref.parent?.parent?.id;
                 if (parentId && !EXPERIENCE_DOC_NAMES.includes(parentId as any)) {
                     allItemIds.add(parentId);
-                    sprintDocsMap[parentId] = { ...(sprintDocsMap[parentId] || {}), ...sanitizeData(d.data()), id: parentId };
+                    const path = d.ref.path;
+                    if (/^sprints\//.test(path) || /^experiences\/[^/]+\/details\//.test(path)) {
+                        legacyItemIds.add(parentId);
+                    }
+                    sprintDocsMap[parentId] = mergeSprintByRecency(sprintDocsMap[parentId], { ...sanitizeData(d.data()), id: parentId });
                 }
             });
         } catch (e) {
@@ -240,9 +287,10 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
             legSnap.forEach(d => {
                 if (d.id && !EXPERIENCE_DOC_NAMES.includes(d.id as any)) {
                     allItemIds.add(d.id);
+                    legacyItemIds.add(d.id);
                     const data = d.data();
                     if (data && Object.keys(data).length > 0) {
-                        sprintDocsMap[d.id] = { ...(sprintDocsMap[d.id] || {}), ...sanitizeData(data), id: d.id };
+                        sprintDocsMap[d.id] = mergeSprintByRecency(sprintDocsMap[d.id], { ...sanitizeData(data), id: d.id });
                     }
                 }
             });
@@ -256,9 +304,10 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
             for (const d of expSnap.docs) {
                 if (d.id && !EXPERIENCE_DOC_NAMES.includes(d.id as any)) {
                     allItemIds.add(d.id);
+                    legacyItemIds.add(d.id);
                     const data = d.data();
                     if (data && Object.keys(data).length > 0) {
-                        sprintDocsMap[d.id] = { ...(sprintDocsMap[d.id] || {}), ...sanitizeData(data), id: d.id };
+                        sprintDocsMap[d.id] = mergeSprintByRecency(sprintDocsMap[d.id], { ...sanitizeData(data), id: d.id });
                     }
                 }
             }
@@ -275,7 +324,7 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
                         allItemIds.add(d.id);
                         const data = d.data();
                         if (data && Object.keys(data).length > 0) {
-                            sprintDocsMap[d.id] = { ...(sprintDocsMap[d.id] || {}), ...sanitizeData(data), id: d.id };
+                            sprintDocsMap[d.id] = mergeSprintByRecency(sprintDocsMap[d.id], { ...sanitizeData(data), id: d.id });
                         }
                     }
                 });
@@ -301,9 +350,17 @@ export const migrateAllSprintsToExperiences = async (): Promise<void> => {
                 itemData.subcategory = subcategory;
 
                 const docName = getExperienceDocName(itemData);
+                const canonicalCats = canonicalPathsMap.get(itemId);
+                const alreadyAtCanonical = Boolean(canonicalCats && canonicalCats.has(docName));
+                const hasLegacyCopy = legacyItemIds.has(itemId);
 
-                // Write to hierarchical experience path
-                await sprintService._writeSubcollections(itemId, itemData);
+                // Never rewrite already-migrated items on every session load (prevents clobbering updatedAt)
+                if (alreadyAtCanonical && !hasLegacyCopy) {
+                    continue;
+                }
+
+                // Write to hierarchical experience path while preserving original updatedAt
+                await sprintService._writeSubcollections(itemId, itemData, { preserveUpdatedAt: true });
 
                 // Confirm that the document has been successfully moved and is accessible in experiences
                 const checkSnap = await getDoc(doc(db, EXPERIENCES_COLLECTION, docName, 'items', itemId, 'sprintdetails', 'info'));
@@ -678,34 +735,7 @@ export const deduplicateSprintsById = (sprints: Sprint[]): Sprint[] => {
             if (!map.has(s.id)) {
                 map.set(s.id, s);
             } else {
-                const existing = map.get(s.id)!;
-                const existingMs = getSprintRecencyMs(existing);
-                const incomingMs = getSprintRecencyMs(s);
-                const merged: Sprint = existingMs > incomingMs
-                    ? { ...s, ...existing }
-                    : { ...existing, ...s };
-
-                const existingUpdatedMs = parseSprintTimestampMs(existing.updatedAt);
-                const incomingUpdatedMs = parseSprintTimestampMs(s.updatedAt);
-                if (existingUpdatedMs > 0 || incomingUpdatedMs > 0) {
-                    merged.updatedAt = existingUpdatedMs >= incomingUpdatedMs ? existing.updatedAt : s.updatedAt;
-                }
-
-                const existingVersionUpdatedMs = parseSprintTimestampMs(existing.versionUpdatedAt);
-                const incomingVersionUpdatedMs = parseSprintTimestampMs(s.versionUpdatedAt);
-                if (existingVersionUpdatedMs > 0 || incomingVersionUpdatedMs > 0) {
-                    merged.versionUpdatedAt = existingVersionUpdatedMs >= incomingVersionUpdatedMs ? existing.versionUpdatedAt : s.versionUpdatedAt;
-                }
-
-                const existingCreatedMs = parseSprintTimestampMs(existing.createdAt);
-                const incomingCreatedMs = parseSprintTimestampMs(s.createdAt);
-                if (existingCreatedMs > 0 && incomingCreatedMs > 0) {
-                    merged.createdAt = existingCreatedMs <= incomingCreatedMs ? existing.createdAt : s.createdAt;
-                } else if (existingCreatedMs > 0 || incomingCreatedMs > 0) {
-                    merged.createdAt = existingCreatedMs > 0 ? existing.createdAt : s.createdAt;
-                }
-
-                map.set(s.id, merged);
+                map.set(s.id, mergeSprintByRecency(map.get(s.id)!, s));
             }
         }
     }
@@ -1201,18 +1231,20 @@ export const sprintService = {
 
         const q = query(collectionGroup(db, 'sprintdetails'));
         const snap = await getDocs(q);
-        const rawMap = new Map<string, Sprint>();
+        const rawList: Sprint[] = [];
         snap.docs.forEach(d => {
             const id = d.ref.parent?.parent?.id;
-            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                 const data = sanitizeData(d.data()) as Sprint;
                 data.id = id;
-                if (data.coachId === coachId && data.deleted !== true) {
-                    rawMap.set(id, data);
-                }
+                const { contentType, subcategory } = determineExperienceContentType(data);
+                data.contentType = contentType;
+                data.subcategory = subcategory;
+                rawList.push(data);
             }
         });
-        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
+        const merged = deduplicateSprintsById(rawList).filter(data => data.coachId === coachId && data.deleted !== true);
+        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
         cachedCoachSprintsMap.set(coachId, { data: resolved, cachedAt: Date.now() });
         return resolved;
     },
@@ -1224,18 +1256,17 @@ export const sprintService = {
 
         const q = query(collectionGroup(db, 'sprintdetails'));
         const snap = await getDocs(q);
-        const rawMap = new Map<string, Sprint>();
+        const rawList: Sprint[] = [];
         snap.docs.forEach(d => {
             const id = d.ref.parent?.parent?.id;
-            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                 const data = sanitizeData(d.data()) as Sprint;
                 data.id = id;
-                if (data.deleted !== true) {
-                    rawMap.set(id, data);
-                }
+                rawList.push(data);
             }
         });
-        const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+        const merged = deduplicateSprintsById(rawList).filter(data => data.deleted !== true);
+        const resolved = await sprintService.resolveSprintsList(merged);
         const filtered = sortSprintsByMostRecent(resolved.filter(s => 
             s.sprintType === 'Foundational' || 
             s.sprintType === 'Fundamentals' || 
@@ -1253,21 +1284,20 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         return onSnapshot(q, async (snap) => {
-            const rawMap = new Map<string, Sprint>();
+            const rawList: Sprint[] = [];
             snap.docs.forEach(d => {
                 const id = d.ref.parent?.parent?.id;
-                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                     const data = sanitizeData(d.data()) as Sprint;
                     data.id = id;
                     const { contentType, subcategory } = determineExperienceContentType(data);
                     data.contentType = contentType;
                     data.subcategory = subcategory;
-                    if (data.coachId === coachId && data.deleted !== true) {
-                        rawMap.set(id, data);
-                    }
+                    rawList.push(data);
                 }
             });
-            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
+            const merged = deduplicateSprintsById(rawList).filter(data => data.coachId === coachId && data.deleted !== true);
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
             if (coachId) {
                 cachedCoachSprintsMap.set(coachId, { data: resolved, cachedAt: Date.now() });
             }
@@ -1284,21 +1314,20 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         const snap = await getDocs(q);
-        const rawMap = new Map<string, Sprint>();
+        const rawList: Sprint[] = [];
         snap.docs.forEach(d => {
             const id = d.ref.parent?.parent?.id;
-            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                 const data = sanitizeData(d.data()) as Sprint;
                 data.id = id;
                 const { contentType, subcategory } = determineExperienceContentType(data);
                 data.contentType = contentType;
                 data.subcategory = subcategory;
-                if (data.deleted !== true) {
-                    rawMap.set(id, data);
-                }
+                rawList.push(data);
             }
         });
-        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
+        const merged = deduplicateSprintsById(rawList).filter(data => data.deleted !== true);
+        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
         cachedAdminSprints = { data: resolved, cachedAt: Date.now() };
         return resolved;
     },
@@ -1308,21 +1337,20 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         return onSnapshot(q, async (snap) => {
-            const rawMap = new Map<string, Sprint>();
+            const rawList: Sprint[] = [];
             snap.docs.forEach(d => {
                 const id = d.ref.parent?.parent?.id;
-                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                     const data = sanitizeData(d.data()) as Sprint;
                     data.id = id;
                     const { contentType, subcategory } = determineExperienceContentType(data);
                     data.contentType = contentType;
                     data.subcategory = subcategory;
-                    if (data.deleted !== true) {
-                        rawMap.set(id, data);
-                    }
+                    rawList.push(data);
                 }
             });
-            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(Array.from(rawMap.values())));
+            const merged = deduplicateSprintsById(rawList).filter(data => data.deleted !== true);
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
             cachedAdminSprints = { data: resolved, cachedAt: Date.now() };
             callback(resolved);
         }, (error) => {
@@ -1335,19 +1363,19 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         return onSnapshot(q, async (snap) => {
-            const rawMap = new Map<string, Sprint>();
+            const rawList: Sprint[] = [];
             snap.docs.forEach(d => {
                 const id = d.ref.parent?.parent?.id;
-                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                     const data = sanitizeData(d.data()) as Sprint;
                     data.id = id;
                     const { contentType, subcategory } = determineExperienceContentType(data);
                     data.contentType = contentType;
                     data.subcategory = subcategory;
-                    rawMap.set(id, data);
+                    rawList.push(data);
                 }
             });
-            const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(rawList));
             callback(resolved);
         }, (error) => {
             if (onError) onError(error);
@@ -1363,29 +1391,25 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         const snap = await getDocs(q);
-        const rawMap = new Map<string, Sprint>();
+        const rawList: Sprint[] = [];
         snap.docs.forEach(d => {
             const id = d.ref.parent?.parent?.id;
-            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+            if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                 const data = sanitizeData(d.data()) as Sprint;
                 data.id = id;
                 const { contentType, subcategory } = determineExperienceContentType(data);
                 data.contentType = contentType;
                 data.subcategory = subcategory;
-                
-                let isAllowed = false;
-                if (data.deleted !== true) {
-                    if (data.contentType === 'blog') isAllowed = data.approvalStatus === 'approved';
-                    else if (data.contentType === 'ignite') isAllowed = data.published === true || data.approvalStatus === 'approved';
-                    else isAllowed = data.approvalStatus === 'approved' && data.published === true;
-                }
-
-                if (isAllowed) {
-                    rawMap.set(id, data);
-                }
+                rawList.push(data);
             }
         });
-        const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+        const merged = deduplicateSprintsById(rawList).filter(data => {
+            if (data.deleted === true) return false;
+            if (data.contentType === 'blog') return data.approvalStatus === 'approved';
+            if (data.contentType === 'ignite') return data.published === true || data.approvalStatus === 'approved';
+            return data.approvalStatus === 'approved' && data.published === true;
+        });
+        const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
         cachedPublishedSprints = { data: resolved, cachedAt: Date.now() };
         return resolved;
     },
@@ -1395,29 +1419,25 @@ export const sprintService = {
         migrateAllSprintsToExperiences().catch(() => {});
         const q = query(collectionGroup(db, 'sprintdetails'));
         return onSnapshot(q, async (snap) => {
-            const rawMap = new Map<string, Sprint>();
+            const rawList: Sprint[] = [];
             snap.docs.forEach(d => {
                 const id = d.ref.parent?.parent?.id;
-                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any) && !rawMap.has(id)) {
+                if (id && !EXPERIENCE_DOC_NAMES.includes(id as any)) {
                     const data = sanitizeData(d.data()) as Sprint;
                     data.id = id;
                     const { contentType, subcategory } = determineExperienceContentType(data);
                     data.contentType = contentType;
                     data.subcategory = subcategory;
-
-                    let isAllowed = false;
-                    if (data.deleted !== true) {
-                        if (data.contentType === 'blog') isAllowed = data.approvalStatus === 'approved';
-                        else if (data.contentType === 'ignite') isAllowed = data.published === true || data.approvalStatus === 'approved';
-                        else isAllowed = data.approvalStatus === 'approved' && data.published === true;
-                    }
-
-                    if (isAllowed) {
-                        rawMap.set(id, data);
-                    }
+                    rawList.push(data);
                 }
             });
-            const resolved = await sprintService.resolveSprintsList(Array.from(rawMap.values()));
+            const merged = deduplicateSprintsById(rawList).filter(data => {
+                if (data.deleted === true) return false;
+                if (data.contentType === 'blog') return data.approvalStatus === 'approved';
+                if (data.contentType === 'ignite') return data.published === true || data.approvalStatus === 'approved';
+                return data.approvalStatus === 'approved' && data.published === true;
+            });
+            const resolved = sortSprintsByMostRecent(await sprintService.resolveSprintsList(merged));
             cachedPublishedSprints = { data: resolved, cachedAt: Date.now() };
             callback(resolved);
         }, (error) => {
@@ -1500,8 +1520,8 @@ export const sprintService = {
                 }
                 sprint.dailyContent = dailyContent;
             } else if (sprint.dailyContent && sprint.dailyContent.length > 0) {
-                // Auto-migrate old format sprint to new subcollections in the background
-                sprintService._writeSubcollections(sprint.id, sprint).catch(() => {});
+                // Auto-migrate old format sprint to new subcollections in the background without clobbering updatedAt
+                sprintService._writeSubcollections(sprint.id, sprint, { preserveUpdatedAt: true }).catch(() => {});
             }
         } catch (err) {
             console.error("Error resolving sprint subcollection days:", err);
@@ -1538,7 +1558,7 @@ export const sprintService = {
         return sortSprintsByMostRecent(results);
     },
 
-    _writeSubcollections: async (sprintId: string, sprintData: any) => {
+    _writeSubcollections: async (sprintId: string, sprintData: any, options?: { preserveUpdatedAt?: boolean }) => {
         try {
             const serializedSprint = serializeSprint(sprintData);
             const { 
@@ -1551,7 +1571,11 @@ export const sprintService = {
             metadata.subcategory = subcategory;
 
             const docName = getExperienceDocName(metadata);
-            const detailsData = sanitizeData({ ...metadata, contentType, subcategory, updatedAt: new Date().toISOString() });
+            const effectiveUpdatedAt =
+                options?.preserveUpdatedAt && parseSprintTimestampMs(metadata.updatedAt) > 0
+                    ? metadata.updatedAt
+                    : new Date().toISOString();
+            const detailsData = sanitizeData({ ...metadata, contentType, subcategory, updatedAt: effectiveUpdatedAt });
             
             // Clean up dailyContent from detailsData
             delete (detailsData as any).dailyContent;

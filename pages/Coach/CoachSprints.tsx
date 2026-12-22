@@ -5,7 +5,8 @@ import { Sprint, Coach, Review, ChallengeType, ChallengeCategory } from '../../t
 import { sprintService } from '../../services/sprintService';
 import { assetService } from '../../services/assetService';
 import Button from '../../components/Button';
-import { Eye, Flame, BookOpen, Sparkles, Save, Share2, Trophy, Info, Star, Heart, Repeat, ListOrdered, Link2, X } from 'lucide-react';
+import { Eye, Flame, BookOpen, Sparkles, Save, Share2, Trophy, Info, Star, Heart, Repeat, ListOrdered, Link2, X, MoreVertical, Search, Plus, Check } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import CustomSelect from '../../components/CustomSelect';
 import CreateTypeModal from '../../components/CreateTypeModal';
@@ -1315,6 +1316,40 @@ const CoachSprints: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'published' | 'pending' | 'rejected' | 'draft'>('all');
   const [activeTab, setActiveTab] = useState<'sprint' | 'blog' | 'challenge' | 'ignite'>('sprint');
   const [isCreateTypeOpen, setIsCreateTypeOpen] = useState(false);
+  const [isKebabOpen, setIsKebabOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const kebabRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (kebabRef.current && !kebabRef.current.contains(event.target as Node)) {
+        setIsKebabOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsKebabOpen(false);
+        if (isSearchOpen && !searchQuery) {
+          setIsSearchOpen(false);
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isSearchOpen, searchQuery]);
+
+  useEffect(() => {
+    if (isSearchOpen) {
+      const timer = setTimeout(() => searchInputRef.current?.focus(), 60);
+      return () => clearTimeout(timer);
+    }
+  }, [isSearchOpen]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -1528,9 +1563,14 @@ const CoachSprints: React.FC = () => {
                                  s.approvalStatus === 'rejected');
     else if (filter === 'draft') filtered = tFiltered.filter(s =>
                                  s.approvalStatus === 'draft');
+
+    const trimmedQuery = searchQuery.trim().toLowerCase();
+    if (trimmedQuery) {
+      filtered = filtered.filter(s => (s.title || '').toLowerCase().includes(trimmedQuery));
+    }
     
     return sortSprintsByMostRecent(filtered);
-  }, [tFiltered, filter]);
+  }, [tFiltered, filter, searchQuery]);
 
   const handleDelete = async (id: string) =>
                                  {
@@ -1663,116 +1703,211 @@ const CoachSprints: React.FC = () => {
 
 
 
-      {/* Tabs and filters (only show if there are sprints or while loading) */}
-      {(sprints.length >
-                                 0 || isLoading) && (
+      {(() => {
+        const sections: { key: 'sprint' | 'blog' | 'challenge' | 'ignite'; label: string; Icon: React.FC<{ className?: string }> }[] = [
+          { key: 'sprint', label: 'Sprint', Icon: Flame },
+          { key: 'blog', label: 'Riseblog', Icon: BookOpen },
+          { key: 'challenge', label: 'Challenge', Icon: Trophy },
+          { key: 'ignite', label: 'Ignite', Icon: Sparkles },
+        ];
+        const activeSection = sections.find(s => s.key === activeTab) || sections[0];
+        const ActiveIcon = activeSection.Icon;
+
+        return (
           <>
-                                
-              <div className="flex items-center justify-between gap-3 mb-8 w-full">
-                                
-                <div className="inline-flex bg-gray-100 p-1 rounded-2xl gap-0.5">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setActiveTab('sprint');
-                            setFilter('all');
-                        }}
-                        className={`flex flex-col items-center justify-center gap-1 px-3.5 py-2 rounded-xl text-[8px] font-black uppercase tracking-widest transition-all cursor-pointer ${
-                            activeTab === 'sprint' ? 'bg-white text-primary shadow-sm' : 'text-gray-400 hover:text-gray-650'
-                        }`}
-                    >
-                        <Flame className="w-3 h-3" />
-                        <span>Sprint</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setActiveTab('blog');
-                            setFilter('all');
-                        }}
-                        className={`flex flex-col items-center justify-center gap-1 px-3.5 py-2 rounded-xl text-[8px] font-black uppercase tracking-widest transition-all cursor-pointer ${
-                            activeTab === 'blog' ? 'bg-white text-primary shadow-sm' : 'text-gray-400 hover:text-gray-650'
-                        }`}
-                    >
-                        <BookOpen className="w-3 h-3" />
-                        <span>Riseblog</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setActiveTab('challenge');
-                            setFilter('all');
-                        }}
-                        className={`flex flex-col items-center justify-center gap-1 px-3.5 py-2 rounded-xl text-[8px] font-black uppercase tracking-widest transition-all cursor-pointer ${
-                            activeTab === 'challenge' ? 'bg-white text-primary shadow-sm' : 'text-gray-400 hover:text-gray-650'
-                        }`}
-                    >
-                        <Trophy className="w-3 h-3" />
-                        <span>Challenge</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setActiveTab('ignite');
-                            setFilter('all');
-                        }}
-                        className={`flex flex-col items-center justify-center gap-1 px-3.5 py-2 rounded-xl text-[8px] font-black uppercase tracking-widest transition-all cursor-pointer ${
-                            activeTab === 'ignite' ? 'bg-white text-primary shadow-sm' : 'text-gray-400 hover:text-gray-650'
-                        }`}
-                    >
-                        <Sparkles className="w-3 h-3" />
-                        <span>Ignite</span>
-                    </button>
+            <div className="flex items-center justify-between gap-3 mb-5 w-full">
+              {/* Left: Active section icon & title */}
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <ActiveIcon className="w-5 h-5" />
                 </div>
-                                
-                {hasPermission('sprint:create') && (
-                    <button 
-                        type="button"
-                        onClick={() =>
-                                 setIsCreateTypeOpen(true)} 
-                        className="bg-[#0E7850] hover:bg-[#0b5d3e] text-white rounded-xl w-9 h-9 flex items-center justify-center font-black text-sm shadow-md hover:scale-[1.05] active:scale-95 transition-all flex-shrink-0 cursor-pointer"
-                        title="Create New Content"
-                    >
-                                
-                        +
-                    </button>
-                                
-                )}
+                <h1 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight truncate">
+                  {activeSection.label}
+                </h1>
               </div>
-                                
 
-              {/* filter menu */}
+              {/* Right: Search icon (left of kebab) + 3-dot Kebab menu */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsKebabOpen(false);
+                    setIsSearchOpen(prev => {
+                      if (prev && searchQuery) {
+                        return false;
+                      }
+                      return !prev;
+                    });
+                  }}
+                  className={`w-10 h-10 bg-white border border-gray-100 rounded-2xl shadow-sm text-gray-700 hover:text-gray-950 active:scale-95 transition-all cursor-pointer flex items-center justify-center ${
+                    isSearchOpen || searchQuery.trim() ? 'ring-2 ring-primary/20 text-primary' : ''
+                  }`}
+                  title={`Search ${activeSection.label}`}
+                  aria-label={`Search ${activeSection.label}`}
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+
+                <div className="relative" ref={kebabRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsKebabOpen(prev => !prev)}
+                    className={`w-10 h-10 bg-white border border-gray-100 rounded-2xl shadow-sm text-gray-700 hover:text-gray-950 active:scale-95 transition-all cursor-pointer flex items-center justify-center ${
+                      isKebabOpen ? 'ring-2 ring-primary/20' : ''
+                    }`}
+                    title="Options"
+                    aria-label="Experience options"
+                  >
+                    <MoreVertical className="w-5 h-5" />
+                  </button>
+
+                  <AnimatePresence>
+                    {isKebabOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.92, y: -4 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.92, y: -4 }}
+                        transition={{ duration: 0.16, ease: 'easeOut' }}
+                        className="absolute right-0 mt-2 w-56 bg-white rounded-3xl shadow-2xl border border-gray-100/90 py-2 px-2 z-[100] origin-top-right overflow-hidden select-none"
+                      >
+                        <div className="space-y-1">
+                          {hasPermission('sprint:create') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsKebabOpen(false);
+                                  setIsCreateTypeOpen(true);
+                                }}
+                                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-gray-50 active:bg-gray-100 transition-all text-left cursor-pointer group"
+                              >
+                                <div className="w-8 h-8 rounded-xl bg-[#0E7850]/10 text-[#0E7850] flex items-center justify-center shrink-0">
+                                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                                </div>
+                                <div className="text-xs truncate">
+                                  <span className="font-bold text-gray-900">Add Experience</span>
+                                </div>
+                              </button>
+                              <div className="my-1 border-t border-gray-100 mx-2" />
+                            </>
+                          )}
+
+                          {sections.map(({ key, label, Icon }) => {
+                            const isActive = activeTab === key;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab(key);
+                                  setFilter('all');
+                                  setSearchQuery('');
+                                  setIsKebabOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl transition-all text-left cursor-pointer group ${
+                                  isActive
+                                    ? 'bg-primary/5 text-primary'
+                                    : 'hover:bg-gray-50 active:bg-gray-100'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                                      isActive
+                                        ? 'bg-primary/10 text-primary'
+                                        : 'bg-gray-50 text-gray-700 group-hover:bg-primary/10 group-hover:text-primary'
+                                    }`}
+                                  >
+                                    <Icon className="w-4 h-4" />
+                                  </div>
+                                  <span className={`text-xs truncate ${isActive ? 'font-black text-primary' : 'font-bold text-gray-900'}`}>
+                                    {label}
+                                  </span>
+                                </div>
+                                {isActive && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </div>
+
+            {/* Expandable search bar */}
+            <AnimatePresence initial={false}>
+              {isSearchOpen && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+                  animate={{ opacity: 1, height: 'auto', marginBottom: 20 }}
+                  exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+                  transition={{ duration: 0.18, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="relative flex items-center">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-4 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={`Search ${activeSection.label.toLowerCase()} by title...`}
+                      className="w-full pl-11 pr-10 py-3 bg-white border border-gray-200 rounded-2xl text-sm font-medium text-gray-900 placeholder:text-gray-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-all"
+                    />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus();
+                        }}
+                        className="absolute right-3 p-1 text-gray-400 hover:text-gray-700 rounded-lg transition-colors cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsSearchOpen(false)}
+                        className="absolute right-3 p-1 text-gray-400 hover:text-gray-700 rounded-lg transition-colors cursor-pointer"
+                        aria-label="Close search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Filter menu (only show if there are sprints or while loading) */}
+            {(sprints.length > 0 || isLoading) && (
               <div className="flex gap-3 mb-8 overflow-x-auto pb-2 no-scrollbar">
-                                
-                {(['all', 'published', 'pending', 'rejected', 'draft'] as const).map(f =>
-                                 {
-                    const count = counts[f];
-                    const label = f === 'rejected' ? 'Amend Required' : f === 'all' ? 'All' : f;
-                    return (
-                        <button
-                            key={f}
-                            onClick={() =>
-                                 setFilter(f)}
-                            className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-[0.15em] transition-all whitespace-nowrap border cursor-pointer ${
-                                filter === f 
-                                ? 'bg-primary text-white border-primary shadow-md' 
-                                : 'bg-white text-gray-400 border-gray-100 hover:border-primary/20 hover:text-primary'
-                            }`}
-                        >
-                                
-                            {label} {count > 0 ? `(${count})` : ""}
-                        </button>
-                                
-                    );
+                {(['all', 'published', 'pending', 'rejected', 'draft'] as const).map(f => {
+                  const count = counts[f];
+                  const label = f === 'rejected' ? 'Amend Required' : f === 'all' ? 'All' : f;
+                  return (
+                    <button
+                      key={f}
+                      onClick={() => setFilter(f)}
+                      className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-[0.15em] transition-all whitespace-nowrap border cursor-pointer ${
+                        filter === f
+                          ? 'bg-primary text-white border-primary shadow-md'
+                          : 'bg-white text-gray-400 border-gray-100 hover:border-primary/20 hover:text-primary'
+                      }`}
+                    >
+                      {label} {count > 0 ? `(${count})` : ''}
+                    </button>
+                  );
                 })}
               </div>
-                                
+            )}
           </>
-                                
-      )}
+        );
+      })()}
 
       {isLoading ? (
           <div className="grid grid-cols-1 gap-4 animate-pulse">
@@ -2131,6 +2266,22 @@ const CoachSprints: React.FC = () => {
                                 No experiences found.</p>
           </div>
                                 
+      ) : searchQuery.trim() ? (
+          <div className="text-center py-20 bg-gray-50/50 rounded-[2.5rem] border-2 border-dashed border-gray-100">
+              <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm text-gray-300">
+                  <Search className="w-6 h-6" />
+              </div>
+              <p className="text-gray-400 font-bold uppercase tracking-widest text-[10px] mb-3">
+                  No results matching &ldquo;{searchQuery.trim()}&rdquo;
+              </p>
+              <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-xs font-bold text-primary hover:underline cursor-pointer"
+              >
+                  Clear search
+              </button>
+          </div>
       ) : (
           <div className="text-center py-20 bg-gray-50/50 rounded-[2.5rem] border-2 border-dashed border-gray-100">
                                 
