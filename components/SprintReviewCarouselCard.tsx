@@ -6,32 +6,113 @@ import { sprintService, deduplicateReviews } from '../services/sprintService';
 
 interface SprintReviewCarouselCardProps {
   sprintId?: string;
+  parentSprintId?: string;
+  fallbackSprintId?: string;
 }
 
-const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({ sprintId }) => {
+const getReviewText = (rev: Review): string => {
+  const raw =
+    rev.comment ??
+    (rev as any).feedback ??
+    (rev as any).review ??
+    (rev as any).message ??
+    (rev as any).text ??
+    '';
+  return typeof raw === 'string' ? raw.trim() : String(raw || '').trim();
+};
+
+const formatReviewDate = (rawTimestamp: any): string => {
+  if (!rawTimestamp) return 'Recent completion';
+  let dateObj: Date | null = null;
+
+  if (typeof rawTimestamp === 'string' || typeof rawTimestamp === 'number') {
+    dateObj = new Date(rawTimestamp);
+  } else if (typeof rawTimestamp?.toDate === 'function') {
+    dateObj = rawTimestamp.toDate();
+  } else if (typeof rawTimestamp?.seconds === 'number') {
+    dateObj = new Date(rawTimestamp.seconds * 1000);
+  }
+
+  if (!dateObj || Number.isNaN(dateObj.getTime())) {
+    return 'Recent completion';
+  }
+
+  return dateObj.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
+const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({
+  sprintId,
+  parentSprintId,
+  fallbackSprintId,
+}) => {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
+  const targetIdsKey = useMemo(() => {
+    const ids = Array.from(
+      new Set([sprintId, parentSprintId, fallbackSprintId].filter((id): id is string => Boolean(id && id.trim())))
+    );
+    return ids.join('|');
+  }, [sprintId, parentSprintId, fallbackSprintId]);
+
   useEffect(() => {
-    if (!sprintId) {
+    const targetIds = targetIdsKey ? targetIdsKey.split('|') : [];
+    if (targetIds.length === 0) {
       setReviews([]);
       return;
     }
 
-    const unsubscribe = sprintService.subscribeToSprintReviews(sprintId, (data) => {
-      const cleaned = deduplicateReviews(data)
-        .filter((rev) => typeof rev.comment === 'string' && rev.comment.trim().length > 0)
-        .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
-      setReviews(cleaned);
-    });
+    let isActive = true;
+    const bySourceId = new Map<string, Review[]>();
+
+    const emitMerged = () => {
+      if (!isActive) return;
+      const combined: Review[] = [];
+      bySourceId.forEach((list) => {
+        if (Array.isArray(list)) combined.push(...list);
+      });
+      const deduped = deduplicateReviews(combined).sort((a, b) => {
+        const tA = a.timestamp ? new Date(a.timestamp as any).getTime() || 0 : 0;
+        const tB = b.timestamp ? new Date(b.timestamp as any).getTime() || 0 : 0;
+        return tB - tA;
+      });
+      setReviews(deduped);
+    };
+
+    // Subscribe to real-time updates for each matching sprint ID (same source as SprintReviewsModal)
+    const unsubs = targetIds.map((id) =>
+      sprintService.subscribeToSprintReviews(id, (data) => {
+        bySourceId.set(`sub_${id}`, Array.isArray(data) ? data : []);
+        emitMerged();
+      })
+    );
+
+    // Also run a direct fetch fallback in case any subcollection listener is delayed
+    Promise.all(
+      targetIds.map(async (id) => {
+        try {
+          const fetched = await sprintService.getReviewsForSprint(id);
+          if (fetched.length > 0) {
+            bySourceId.set(`get_${id}`, fetched);
+          }
+        } catch (e) {}
+      })
+    ).then(() => emitMerged());
 
     return () => {
-      try {
-        unsubscribe();
-      } catch (e) {}
+      isActive = false;
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch (e) {}
+      });
     };
-  }, [sprintId]);
+  }, [targetIdsKey]);
 
   useEffect(() => {
     if (activeIndex >= reviews.length) {
@@ -56,19 +137,13 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({ spr
 
   if (!currentReview) return null;
 
-  const dateString = currentReview.timestamp
-    ? new Date(currentReview.timestamp).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      })
-    : 'Recent completion';
-
+  const dateString = formatReviewDate(currentReview.timestamp);
+  const reviewText = getReviewText(currentReview);
   const initial = (currentReview.userName || 'P').charAt(0).toUpperCase();
   const showAvatar = Boolean(currentReview.userAvatar && !failedAvatars[currentReview.id]);
 
   return (
-    <section className="animate-fade-in py-1" style={{ perspective: '1200px' }}>
+    <section className="py-1" style={{ perspective: '1200px' }}>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={currentReview.id}
@@ -76,7 +151,6 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({ spr
           animate={{ rotateY: 0, opacity: 1 }}
           exit={{ rotateY: -90, opacity: 0 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-          style={{ transformStyle: 'preserve-3d', backfaceVisibility: 'hidden' }}
           className="bg-white dark:bg-zinc-900 rounded-[2rem] p-6 md:p-7 border border-gray-100 dark:border-zinc-800 shadow-sm flex flex-col justify-between"
         >
           {/* Review Header: Image, Name, Date */}
@@ -111,7 +185,9 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({ spr
           {/* Review Content */}
           <div className="p-4 bg-gray-50/70 dark:bg-zinc-800/50 rounded-2xl border border-gray-100 dark:border-zinc-800/80">
             <p className="text-xs md:text-sm text-gray-700 dark:text-zinc-300 font-medium leading-relaxed italic">
-              "{(currentReview.comment || '').trim()}"
+              {reviewText
+                ? `"${reviewText}"`
+                : `Participant completed with ${currentReview.rating || 5}★ rating.`}
             </p>
           </div>
         </motion.div>

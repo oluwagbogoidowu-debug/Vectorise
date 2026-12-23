@@ -905,7 +905,11 @@ const SprintLandingPage: React.FC = () => {
                                 </section>
                             )}
 
-                            <SprintReviewCarouselCard sprintId={sprint.id} />
+                            <SprintReviewCarouselCard
+                                sprintId={sprint.id}
+                                parentSprintId={sprint.parentSprintId}
+                                fallbackSprintId={sprintId}
+                            />
 
                             {isComingSoonSprint && (
                                 <ComingSoonLaunchSection
