@@ -1773,6 +1773,121 @@ export const sprintService = {
         }
     },
 
+    deleteReview: async (sprintId: string, review: { id: string; participantId?: string }): Promise<void> => {
+        if (!sprintId || !review?.id) throw new Error("sprintId and review id are required");
+
+        const targetIds = new Set<string>([review.id]);
+        const targetParticipantId = (review.participantId || '').trim();
+        if (targetParticipantId) {
+            targetIds.add(`${sprintId}_${targetParticipantId}`);
+        }
+
+        const shouldRemoveDoc = (docId: string, data: any): boolean => {
+            if (targetIds.has(docId)) return true;
+            if (targetParticipantId && String(data?.participantId || '').trim() === targetParticipantId) return true;
+            return false;
+        };
+
+        // 1. Delete from root 'reviews' collection
+        try {
+            await deleteDoc(doc(db, 'reviews', review.id)).catch(() => {});
+            const rootCol = collection(db, 'reviews');
+            const rootSnap = await getDocs(query(rootCol, where("sprintId", "==", sprintId)));
+            for (const d of rootSnap.docs) {
+                if (shouldRemoveDoc(d.id, d.data())) {
+                    await deleteDoc(d.ref).catch(() => {});
+                    targetIds.add(d.id);
+                }
+            }
+        } catch (e) {
+            console.warn("[deleteReview] Error deleting from root reviews collection:", e);
+        }
+
+        // 2. Delete from hierarchical experiences subcollections across all categories
+        for (const cat of EXPERIENCE_DOC_NAMES) {
+            try {
+                const subCol = collection(db, EXPERIENCES_COLLECTION, cat, 'items', sprintId, 'reviews');
+                for (const id of targetIds) {
+                    await deleteDoc(doc(subCol, id)).catch(() => {});
+                }
+                const snap = await getDocs(subCol);
+                for (const d of snap.docs) {
+                    if (shouldRemoveDoc(d.id, d.data())) {
+                        await deleteDoc(d.ref).catch(() => {});
+                        targetIds.add(d.id);
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // 3. Delete from flat & legacy subcollections
+        for (const colName of [EXPERIENCES_COLLECTION, LEGACY_SPRINTS_COLLECTION]) {
+            try {
+                const subCol = collection(db, colName, sprintId, 'reviews');
+                for (const id of targetIds) {
+                    await deleteDoc(doc(subCol, id)).catch(() => {});
+                }
+                const snap = await getDocs(subCol);
+                for (const d of snap.docs) {
+                    if (shouldRemoveDoc(d.id, d.data())) {
+                        await deleteDoc(d.ref).catch(() => {});
+                        targetIds.add(d.id);
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // 4. Update local cache immediately
+        try {
+            const cacheKey = `vectorise_reviews_${sprintId}`;
+            const existing = JSON.parse(localStorage.getItem(cacheKey) || '[]');
+            if (Array.isArray(existing)) {
+                const filtered = existing.filter((r: any) => !shouldRemoveDoc(r?.id, r));
+                localStorage.setItem(cacheKey, JSON.stringify(deduplicateReviews(filtered)));
+            }
+        } catch (e) {}
+
+        // 5. Recalculate and update sprint rating stats in Firestore
+        try {
+            const remainingRaw = await sprintService.getReviewsForSprint(sprintId);
+            const remaining = deduplicateReviews(
+                remainingRaw.filter((r) => !shouldRemoveDoc(r.id, r))
+            );
+            const count = remaining.length;
+            const sum = remaining.reduce((acc, r) => acc + (Number(r.rating) || 5), 0);
+            const avgRating = count > 0 ? Number((sum / count).toFixed(1)) : 5;
+
+            const statsUpdate = {
+                rating: avgRating,
+                averageRating: avgRating,
+                reviewsCount: count,
+                totalRatings: count,
+                totalRatingSum: sum,
+                updatedAt: new Date().toISOString()
+            };
+
+            for (const cat of EXPERIENCE_DOC_NAMES) {
+                try {
+                    const sprintDocRef = doc(db, EXPERIENCES_COLLECTION, cat, 'items', sprintId);
+                    const sSnap = await getDoc(sprintDocRef);
+                    if (sSnap.exists()) {
+                        await updateDoc(sprintDocRef, statsUpdate).catch(() => {});
+                    }
+                } catch (e) {}
+            }
+
+            try {
+                const flatDocRef = doc(db, EXPERIENCES_COLLECTION, sprintId);
+                const fSnap = await getDoc(flatDocRef);
+                if (fSnap.exists()) {
+                    await updateDoc(flatDocRef, statsUpdate).catch(() => {});
+                }
+            } catch (e) {}
+        } catch (errStats) {
+            console.warn("[deleteReview] Non-fatal error updating sprint doc rating stats:", errStats);
+        }
+    },
+
     getReviewsForSprint: async (sprintId: string): Promise<Review[]> => {
         if (!sprintId) return [];
         const rawReviews: Review[] = [];
@@ -1900,10 +2015,14 @@ export const sprintService = {
             try {
                 const subCol = collection(db, EXPERIENCES_COLLECTION, cat, 'items', sprintId, 'reviews');
                 const unsubCat = onSnapshot(subCol, (snapshot) => {
-                    snapshot.docs.forEach((d) => {
-                        const data = { ...sanitizeData(d.data()), id: d.id, sprintId } as Review;
+                    snapshot.docChanges().forEach((change) => {
+                        const data = { ...sanitizeData(change.doc.data()), id: change.doc.id, sprintId } as Review;
                         const key = getReviewDeduplicationKey(data);
-                        reviewMap.set(key, data);
+                        if (change.type === 'removed') {
+                            reviewMap.delete(key);
+                        } else {
+                            reviewMap.set(key, data);
+                        }
                     });
                     emitAll();
                 }, () => {});
@@ -1915,10 +2034,14 @@ export const sprintService = {
         try {
             const flatCol = collection(db, EXPERIENCES_COLLECTION, sprintId, 'reviews');
             const unsubFlat = onSnapshot(flatCol, (snapshot) => {
-                snapshot.docs.forEach((d) => {
-                    const data = { ...sanitizeData(d.data()), id: d.id, sprintId } as Review;
+                snapshot.docChanges().forEach((change) => {
+                    const data = { ...sanitizeData(change.doc.data()), id: change.doc.id, sprintId } as Review;
                     const key = getReviewDeduplicationKey(data);
-                    reviewMap.set(key, data);
+                    if (change.type === 'removed') {
+                        reviewMap.delete(key);
+                    } else {
+                        reviewMap.set(key, data);
+                    }
                 });
                 emitAll();
             }, () => {});
@@ -1929,10 +2052,14 @@ export const sprintService = {
         try {
             const legCol = collection(db, LEGACY_SPRINTS_COLLECTION, sprintId, 'reviews');
             const unsubLeg = onSnapshot(legCol, (snapshot) => {
-                snapshot.docs.forEach((d) => {
-                    const data = { ...sanitizeData(d.data()), id: d.id, sprintId } as Review;
+                snapshot.docChanges().forEach((change) => {
+                    const data = { ...sanitizeData(change.doc.data()), id: change.doc.id, sprintId } as Review;
                     const key = getReviewDeduplicationKey(data);
-                    reviewMap.set(key, data);
+                    if (change.type === 'removed') {
+                        reviewMap.delete(key);
+                    } else {
+                        reviewMap.set(key, data);
+                    }
                 });
                 emitAll();
             }, () => {});

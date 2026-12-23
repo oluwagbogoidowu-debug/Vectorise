@@ -23,6 +23,7 @@ import { ComingSoonLaunchSection, LaunchActionModals } from '../../components/Co
 import { useLaunchActions } from '../../hooks/useLaunchActions';
 import { applyEntityOgMeta } from '../../utils/seoMeta';
 import { resolveVersionNumberForEnrollment } from '../../src/utils/sprintVersionUtils';
+import SprintReviewCarouselCard from '../../components/SprintReviewCarouselCard';
 
 import { Calendar, Zap, CheckCircle2, Clock, ArrowRight, Share2, X, Bell, TicketCheck } from 'lucide-react';
 
@@ -903,6 +904,8 @@ const SprintLandingPage: React.FC = () => {
                                     </div>
                                 </section>
                             )}
+
+                            <SprintReviewCarouselCard sprintId={sprint.id} />
 
                             {isComingSoonSprint && (
                                 <ComingSoonLaunchSection

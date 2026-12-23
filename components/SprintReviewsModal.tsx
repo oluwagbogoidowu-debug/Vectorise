@@ -16,8 +16,10 @@ import {
     TrendingUp, 
     Users, 
     Award,
-    Flame
+    Flame,
+    Trash2
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Sprint, Review, InteractionUser } from '../types';
 import { sprintService, deduplicateReviews } from '../services/sprintService';
 
@@ -25,12 +27,14 @@ interface SprintReviewsModalProps {
     isOpen: boolean;
     sprint: Sprint | null;
     onClose: () => void;
+    canDeleteReviews?: boolean;
 }
 
 const SprintReviewsModal: React.FC<SprintReviewsModalProps> = ({
     isOpen,
     sprint,
-    onClose
+    onClose,
+    canDeleteReviews = false
 }) => {
     const isRiseBlog = sprint?.contentType === 'blog' || sprint?.subcategory === 'riseblog';
 
@@ -59,6 +63,32 @@ const SprintReviewsModal: React.FC<SprintReviewsModalProps> = ({
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [sortBy, setSortBy] = useState<'newest' | 'highest' | 'lowest'>('newest');
+    const [reviewToDelete, setReviewToDelete] = useState<Review | null>(null);
+    const [isDeletingReview, setIsDeletingReview] = useState<boolean>(false);
+
+    const handleConfirmDeleteReview = async () => {
+        if (!sprint || !reviewToDelete || isDeletingReview) return;
+        setIsDeletingReview(true);
+        try {
+            await sprintService.deleteReview(sprint.id, reviewToDelete);
+            const targetId = reviewToDelete.id;
+            const targetPid = (reviewToDelete.participantId || '').trim();
+            setReviews((prev) =>
+                prev.filter((r) => {
+                    if (r.id === targetId) return false;
+                    if (targetPid && (r.participantId || '').trim() === targetPid) return false;
+                    return true;
+                })
+            );
+            setReviewToDelete(null);
+            toast.success('Review removed from this sprint.');
+        } catch (err: any) {
+            console.error('Failed to delete review:', err);
+            toast.error(err?.message || 'Could not remove review. Please try again.');
+        } finally {
+            setIsDeletingReview(false);
+        }
+    };
 
     // Subscribe to reviews or interactions in real-time when modal opens
     useEffect(() => {
@@ -748,9 +778,22 @@ const SprintReviewsModal: React.FC<SprintReviewsModalProps> = ({
                                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                                                 <span>Verified Sprint Completion</span>
                                             </div>
-                                            <span className="text-gray-400 dark:text-zinc-500 font-bold">
-                                                {sprint.title}
-                                            </span>
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                <span className="text-gray-400 dark:text-zinc-500 font-bold truncate max-w-[140px]">
+                                                    {sprint.title}
+                                                </span>
+                                                {canDeleteReviews && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setReviewToDelete(rev)}
+                                                        className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                                                        title="Remove review"
+                                                        aria-label={`Remove review by ${rev.userName || 'participant'}`}
+                                                    >
+                                                        <Trash2 className="w-4 h-4" />
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
                                 );
@@ -787,6 +830,46 @@ const SprintReviewsModal: React.FC<SprintReviewsModalProps> = ({
                     )
                 )}
             </div>
+
+            {/* Delete Review Confirmation Popup */}
+            {reviewToDelete && (
+                <div
+                    className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+                    onClick={() => {
+                        if (!isDeletingReview) setReviewToDelete(null);
+                    }}
+                >
+                    <div
+                        className="bg-white dark:bg-zinc-900 rounded-3xl border border-gray-100 dark:border-zinc-800 shadow-2xl w-full max-w-sm p-6 text-center space-y-5"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="w-12 h-12 rounded-2xl bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center mx-auto">
+                            <Trash2 className="w-5 h-5" />
+                        </div>
+                        <p className="text-base font-bold text-gray-900 dark:text-white leading-snug">
+                            Are you sure you want to remove this review for this sprint?
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                            <button
+                                type="button"
+                                disabled={isDeletingReview}
+                                onClick={() => setReviewToDelete(null)}
+                                className="py-3 px-4 rounded-2xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm font-bold text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                                No
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isDeletingReview}
+                                onClick={handleConfirmDeleteReview}
+                                className="py-3 px-4 rounded-2xl bg-red-600 hover:bg-red-700 text-sm font-bold text-white transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                                {isDeletingReview ? 'Removing...' : 'Yes'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             <style>{`
                 .no-scrollbar::-webkit-scrollbar { display: none; }

@@ -871,6 +871,7 @@ const AdminSprints: React.FC = () => {
         isOpen={reviewSprint !== null}
         sprint={reviewSprint}
         onClose={() => setReviewSprint(null)}
+        canDeleteReviews
       />
 
       {/* Going Live Soon Configuration Modal */}
