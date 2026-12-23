@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Calendar } from 'lucide-react';
+import { Calendar, Star } from 'lucide-react';
 import { Review } from '../types';
 import { sprintService, deduplicateReviews } from '../services/sprintService';
 
@@ -125,7 +125,7 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({
 
     const timer = setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % reviews.length);
-    }, 5000);
+    }, 10000);
 
     return () => clearInterval(timer);
   }, [reviews.length]);
@@ -153,43 +153,64 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
           className="bg-white dark:bg-zinc-900 rounded-[2rem] p-6 md:p-7 border border-gray-100 dark:border-zinc-800 shadow-sm flex flex-col justify-between"
         >
-          {/* Review Header: Image, Name, Date */}
-          <div className="flex items-center gap-3 min-w-0 mb-4">
-            {showAvatar ? (
-              <img
-                src={currentReview.userAvatar}
-                alt={currentReview.userName || 'Participant'}
-                className="w-11 h-11 rounded-2xl object-cover border border-gray-100 dark:border-zinc-800 shadow-sm shrink-0"
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setFailedAvatars((prev) => ({ ...prev, [currentReview.id]: true }))
-                }
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-2xl bg-[#0E7850]/10 text-[#0E7850] dark:bg-[#0E7850]/20 dark:text-emerald-400 font-black text-sm flex items-center justify-center border border-[#0E7850]/20 shrink-0">
-                {initial}
-              </div>
-            )}
+          {/* Review Header: Image, Name, Date & Stars */}
+          <div className={`flex items-start justify-between gap-4 ${reviewText ? 'mb-4' : ''}`}>
+            <div className="flex items-center gap-3 min-w-0">
+              {showAvatar ? (
+                <img
+                  src={currentReview.userAvatar}
+                  alt={currentReview.userName || 'Participant'}
+                  className="w-11 h-11 rounded-2xl object-cover border border-gray-100 dark:border-zinc-800 shadow-sm shrink-0"
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setFailedAvatars((prev) => ({ ...prev, [currentReview.id]: true }))
+                  }
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-2xl bg-[#0E7850]/10 text-[#0E7850] dark:bg-[#0E7850]/20 dark:text-emerald-400 font-black text-sm flex items-center justify-center border border-[#0E7850]/20 shrink-0">
+                  {initial}
+                </div>
+              )}
 
-            <div className="min-w-0">
-              <h3 className="font-black text-gray-900 dark:text-white text-sm truncate tracking-tight">
-                {currentReview.userName || 'Participant'}
-              </h3>
-              <div className="flex items-center gap-1.5 text-[10px] text-gray-400 dark:text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
-                <Calendar className="w-3 h-3 text-gray-400 shrink-0" />
-                <span>{dateString}</span>
+              <div className="min-w-0">
+                <h3 className="font-black text-gray-900 dark:text-white text-sm truncate tracking-tight">
+                  {currentReview.userName || 'Participant'}
+                </h3>
+                <div className="flex items-center gap-1.5 text-[10px] text-gray-400 dark:text-zinc-500 font-bold uppercase tracking-wider mt-0.5">
+                  <Calendar className="w-3 h-3 text-gray-400 shrink-0" />
+                  <span>{dateString}</span>
+                </div>
               </div>
+            </div>
+
+            {/* Stars & Score */}
+            <div className="flex flex-col items-end shrink-0">
+              <div className="flex items-center gap-0.5 text-amber-400">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Star
+                    key={star}
+                    className={`w-4 h-4 ${
+                      star <= Number(currentReview.rating || 5)
+                        ? 'fill-amber-400 text-amber-400'
+                        : 'text-gray-200 dark:text-zinc-700'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="text-[10px] font-black text-amber-600 dark:text-amber-400 mt-1 uppercase tracking-widest">
+                {Number(currentReview.rating || 5).toFixed(1)} / 5.0
+              </span>
             </div>
           </div>
 
-          {/* Review Content */}
-          <div className="p-4 bg-gray-50/70 dark:bg-zinc-800/50 rounded-2xl border border-gray-100 dark:border-zinc-800/80">
-            <p className="text-xs md:text-sm text-gray-700 dark:text-zinc-300 font-medium leading-relaxed italic">
-              {reviewText
-                ? `"${reviewText}"`
-                : `Participant completed with ${currentReview.rating || 5}★ rating.`}
-            </p>
-          </div>
+          {/* Review Content (shown only when written review exists) */}
+          {reviewText && (
+            <div className="p-4 bg-gray-50/70 dark:bg-zinc-800/50 rounded-2xl border border-gray-100 dark:border-zinc-800/80">
+              <p className="text-xs md:text-sm text-gray-700 dark:text-zinc-300 font-medium leading-relaxed italic">
+                "{reviewText}"
+              </p>
+            </div>
+          )}
         </motion.div>
       </AnimatePresence>
     </section>
