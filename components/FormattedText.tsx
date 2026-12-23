@@ -8,6 +8,7 @@ interface FormattedTextProps {
   inline?: boolean;
   bold?: boolean;
   boldQuestions?: boolean;
+  extraBoldQuestions?: boolean;
 }
 
 export const boldQuestionSentences = (inputText: string): string => {
@@ -195,12 +196,13 @@ const extractBulletPrefix = (children: any): { bulletChar: string | null; cleane
   return { bulletChar: null, cleaned: children };
 };
 
-const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false, bold = false, boldQuestions = false }) => {
+const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inline = false, bold = false, boldQuestions = false, extraBoldQuestions = false }) => {
   if (!text) return null;
   const safeText = typeof text === 'string' ? text : String(text || '');
   if (!safeText.trim()) return null;
 
-  const formattedInput = boldQuestions ? boldQuestionSentences(safeText) : safeText;
+  const formattedInput = (boldQuestions || extraBoldQuestions) ? boldQuestionSentences(safeText) : safeText;
+  const strongWeightClass = bold ? "font-black" : extraBoldQuestions ? "font-extrabold" : "font-bold";
   const processedText = inline ? formattedInput : processListText(formattedInput);
 
   if (inline) {
@@ -210,7 +212,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
         components={{
           p: ({ node, ...props }) => <span className={bold ? "font-bold" : "font-normal"} {...props} />,
           em: ({ node, ...props }) => <em className={`italic text-gray-900 dark:text-gray-100 ${bold ? "font-bold" : "font-normal"}`} {...props} />,
-          strong: ({ node, ...props }) => <strong className={`${bold ? "font-black" : "font-bold"} text-gray-950 dark:text-white`} {...props} />,
+          strong: ({ node, ...props }) => <strong className={`${strongWeightClass} text-gray-950 dark:text-white`} {...props} />,
           code: ({ node, ...props }) => <code className="inline-block bg-[#F2F3F5] dark:bg-zinc-800 text-gray-900 dark:text-gray-100 font-mono text-[0.875em] px-2 py-0.5 rounded-md font-normal whitespace-pre-wrap break-words align-baseline" {...props} />,
         }}
       >
@@ -229,7 +231,7 @@ const FormattedText: React.FC<FormattedTextProps> = ({ text, className = "", inl
         remarkPlugins={[remarkGfm]}
         components={{
           em: ({ node, ...props }) => <em className={`italic text-gray-900 dark:text-gray-100 ${bold ? "font-bold" : "font-normal"}`} {...props} />,
-          strong: ({ node, ...props }) => <strong className={`${bold ? "font-black" : "font-bold"} text-gray-950 dark:text-white`} {...props} />,
+          strong: ({ node, ...props }) => <strong className={`${strongWeightClass} text-gray-950 dark:text-white`} {...props} />,
           ul: ({ node, ...props }) => <ul className="list-none p-0 space-y-2 my-3" {...props} />,
           ol: ({ node, ...props }) => <ol className="list-none p-0 space-y-2 my-3" {...props} />,
           li: ({ node, ...props }) => {

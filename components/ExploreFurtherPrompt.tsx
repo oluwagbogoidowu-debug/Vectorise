@@ -377,6 +377,7 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                     >
                       <FormattedText
                         boldQuestions
+                        extraBoldQuestions
                         className={className}
                         text={formattedExploreQuestions[safeIndex]}
                       />
@@ -385,7 +386,7 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                 </div>
 
                 {total > 1 && (
-                  <div className="mt-2 flex items-center gap-2">
+                  <div className="mt-2 flex items-center justify-between w-full">
                     <button
                       type="button"
                       onClick={() => goToIndex(safeIndex - 1)}
