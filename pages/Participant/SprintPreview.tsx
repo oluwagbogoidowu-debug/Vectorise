@@ -2668,7 +2668,7 @@ const SprintPreview: React.FC = () => {
                             const stepCompleted = isStepCompletedForIndex(i);
 
                             return (
-                                <div key={i} className="w-full min-h-screen bg-white px-6 sm:px-16 md:px-24 lg:px-32 py-12 md:py-20 relative text-left flex flex-col">
+                                <div key={i} className="w-full min-h-screen bg-white px-4 sm:px-12 md:px-20 lg:px-24 py-12 md:py-20 relative text-left flex flex-col">
                                     {/* Top Bar with Guided Mode pill & Back-to-Insight control */}
                                     <div className="w-full max-w-7xl mx-auto flex items-center justify-between mb-6">
                                         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0E7850]/10 text-[#0E7850] rounded-full text-[10px] font-black uppercase tracking-widest border border-[#0E7850]/20">
@@ -2698,7 +2698,7 @@ const SprintPreview: React.FC = () => {
                                         isFullBleed
                                         resetKey={`${day1Content?.day ?? 1}-${i}-${stepVerIdx}`}
                                         wrapperClassName={`text-gray-950 text-xl sm:text-2xl md:text-3xl leading-tight relative ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}
-                                        className={effectiveInputType === "none" ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : ""}
+                                        className={effectiveInputType === "none" ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-[18px] leading-relaxed text-gray-950"}
                                     />
                                     {effectiveFootnote && (
                                         <div className="mb-6 text-left text-emerald-600 font-bold text-xs leading-relaxed animate-fade-in">
@@ -3028,7 +3028,7 @@ const SprintPreview: React.FC = () => {
                                                                     <p className="text-[10px] font-black uppercase text-primary tracking-widest pl-1 flex items-center gap-2">
                                                                         <span>{isMultiSelect ? 'Select Option(s):' : 'Select an Option:'}</span>
                                                                     </p>
-                                                                    <div className="flex flex-wrap gap-2 w-full">
+                                                                    <div className="flex flex-col gap-2.5 w-full">
                                                                         {pollOptions.map((opt: string, optIndex: number) => {
                                                                             const isSel = selectedOpts.includes(opt) || dualState.choice === opt;
                                                                             return (
@@ -3061,9 +3061,10 @@ const SprintPreview: React.FC = () => {
                                                                                         setTaskInputs(newInputs);
                                                                                         triggerHaptic(hapticPatterns.light);
                                                                                     }}
-                                                                                    className={`px-3 py-1.5 text-[9px] rounded-full font-black uppercase tracking-widest transition-all border cursor-pointer ${isSel ? "bg-primary text-white border-primary shadow-md ring-2 ring-primary/20" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-primary/30"}`}
+                                                                                    className={`w-full text-left flex items-center justify-between gap-3 px-4 py-3 text-[15px] sm:text-base rounded-2xl font-bold tracking-normal transition-all border cursor-pointer ${isSel ? "bg-primary text-white border-primary shadow-sm ring-2 ring-primary/15" : "bg-white border-gray-200 text-gray-800 hover:bg-primary/5 hover:border-primary/40"}`}
                                                                                 >
-                                                                                    {isSel ? `✓ ${opt}` : opt}
+                                                                                    <span className="min-w-0 break-words flex-1">{opt}</span>
+                                                                                    {isSel && <span className="shrink-0 text-white font-black">✓</span>}
                                                                                 </button>
                                                                             );
                                                                         })}

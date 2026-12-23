@@ -358,7 +358,7 @@ const ExploreFurtherPrompt: React.FC<ExploreFurtherPromptProps> = ({
                 onKeyDown={handleKeyDown}
                 className="mt-2 focus:outline-none"
               >
-                <div className={`relative overflow-hidden ${total > 1 ? 'touch-pan-y cursor-grab active:cursor-grabbing' : ''}`}>
+                <div className={`relative overflow-hidden border-l-4 border-primary/20 pl-6 pr-4 py-3 bg-gray-50/50 dark:bg-zinc-800/50 rounded-r-xl not-italic ${total > 1 ? 'touch-pan-y cursor-grab active:cursor-grabbing' : ''}`}>
                   <AnimatePresence mode="wait" initial={false} custom={direction}>
                     <motion.div
                       key={safeIndex}

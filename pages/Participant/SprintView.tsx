@@ -1366,7 +1366,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                           setPrereqInput((prev) => ({ ...prev, [fKey]: opt }));
                         }
                       }}
-                      className={`w-full p-4 rounded-2xl text-left font-bold text-sm transition-all border flex items-center justify-between cursor-pointer ${
+                      className={`w-full p-4 rounded-2xl text-left font-bold tracking-normal text-[15px] sm:text-base transition-all border flex items-center justify-between cursor-pointer ${
                         isSelected
                           ? "bg-[#0E7850] text-white border-[#0E7850] shadow-md scale-[1.01]"
                           : "bg-white dark:bg-zinc-800 border-gray-200 dark:border-zinc-700 text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-zinc-750"
@@ -6132,7 +6132,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           </div>
 
           {/* Move Progress Bar consistent throughout the Move and renews in new Move */}
-          <div className="fixed bottom-0 left-0 right-0 h-1.5 bg-gray-100/90 backdrop-blur-sm z-50 select-none">
+          <div className="fixed bottom-0 left-0 right-0 h-1.5 bg-gray-200/90 dark:bg-zinc-700/80 backdrop-blur-sm z-50 select-none">
             <div 
               className="h-full bg-[#0E7850] transition-all duration-300 ease-out"
               style={{
@@ -6154,7 +6154,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   return (
     <>
       <div className="page-content w-full bg-[#FAFAFA] flex flex-col font-sans text-dark animate-fade-in pb-24">
-        <header className="px-6 pt-10 pb-4 max-w-2xl mx-auto w-full sticky top-0 z-50 bg-[#FAFAFA]/90 backdrop-blur-md">
+        <header className="px-4 sm:px-5 pt-10 pb-4 max-w-[45rem] mx-auto w-full sticky top-0 z-50 bg-[#FAFAFA]/90 backdrop-blur-md">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -6228,7 +6228,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
           </div>
         </header>
 
-        <div className="px-6 max-w-2xl mx-auto w-full space-y-6 mt-4">
+        <div className="px-4 sm:px-5 max-w-[45rem] mx-auto w-full space-y-6 mt-4">
           <div className="flex overflow-x-auto gap-4 pb-4 no-scrollbar scroll-smooth px-1">
             {Array.from({ length: sprint.duration }, (_, i) => i + 1).map(
               (day) => {
@@ -6399,8 +6399,8 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                               exit={{ opacity: 0, x: -12 }}
                               transition={{ duration: 0.2, ease: "easeInOut" }}
                               className={activeFullBleed 
-                                ? "w-full min-h-full bg-white dark:bg-zinc-900 px-6 sm:px-16 md:px-24 lg:px-32 py-12 md:py-20 text-left flex flex-col relative !transition-none" 
-                                : "p-6 bg-primary/5 rounded-2xl border border-primary/10 relative group text-left !transition-none"
+                                ? "w-full min-h-full bg-white dark:bg-zinc-900 px-4 sm:px-12 md:px-20 lg:px-24 py-12 md:py-20 text-left flex flex-col relative !transition-none" 
+                                : "px-4 sm:px-6 py-5 sm:py-6 bg-primary/5 rounded-2xl border border-primary/10 relative group text-left !transition-none"
                               }
                             >
                               {/* Header & Back/Focus Bar in Top */}
@@ -6447,7 +6447,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 isFullBleed={activeFullBleed}
                                 resetKey={`${dayContent?.day ?? 0}-${i}-${stepVerIdx}`}
                                 wrapperClassName={`text-gray-950 leading-tight ${effectiveInputType === "none" ? (activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl leading-[1.5]' : 'text-lg sm:text-xl md:text-2xl leading-relaxed') : (activeFullBleed ? 'text-[18px]' : 'text-[18px] leading-relaxed')} ${dayContent?.taskFootnotes?.[i] ? 'mb-3' : 'mb-6'}`}
-                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
+                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : "text-[18px] leading-relaxed text-gray-950"}
                               />
 
                               {effectiveFootnote && (
@@ -6846,7 +6846,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                 <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 flex items-center gap-2`}>
                                                   <span>{isMultiSelect ? '☑️ Select Option(s):' : '🔘 Select an Option:'}</span>
                                                 </p>
-                                                <div className="flex flex-wrap gap-2 w-full">
+                                                <div className="flex flex-col gap-2.5 w-full">
                                                   {pollOptions.map((opt: string, optIndex: number) => {
                                                     const isSel = selectedOpts.includes(opt) || dualState.choice === opt;
                                                     return (
@@ -6881,13 +6881,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                           setTaskInputs(newInputs);
                                                           triggerHaptic(hapticPatterns.light);
                                                         }}
-                                                        className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border cursor-pointer ${
+                                                        className={`w-full text-left flex items-center justify-between gap-3 ${isFullBleed ? 'px-5 py-3.5 text-[17px] sm:text-lg' : 'px-4 py-3 text-[15px] sm:text-base'} rounded-2xl font-bold tracking-normal transition-all border cursor-pointer ${
                                                           isSel 
-                                                            ? "bg-primary text-white border-primary shadow-md ring-2 ring-primary/20" 
-                                                            : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-primary/30"
+                                                            ? "bg-primary text-white border-primary shadow-sm ring-2 ring-primary/15" 
+                                                            : "bg-white border-gray-200 text-gray-800 hover:bg-primary/5 hover:border-primary/40"
                                                         }`}
                                                       >
-                                                        {isSel ? `✓ ${opt}` : opt}
+                                                        <span className="min-w-0 break-words flex-1">{opt}</span>
+                                                        {isSel && <span className="shrink-0 text-white font-black">✓</span>}
                                                       </button>
                                                     );
                                                   })}
@@ -7511,7 +7512,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                   setActiveTaskIndex(idx);
                                                 }
                                               }}
-                                              className={`h-1.5 rounded-full transition-all duration-300 ${dayProgress?.completed || idx < activeTaskIndex ? "cursor-pointer" : "cursor-not-allowed"} ${idx === activeTaskIndex ? "w-8 bg-primary" : idx < activeTaskIndex ? "w-2 bg-primary/40 hover:bg-primary/60" : dayProgress?.completed ? "w-2 bg-primary/40 hover:bg-primary/60" : "w-2 bg-gray-200"}`}
+                                              className={`h-1.5 rounded-full transition-all duration-300 ${dayProgress?.completed || idx < activeTaskIndex ? "cursor-pointer" : "cursor-not-allowed"} ${idx === activeTaskIndex ? "w-10 bg-primary" : idx < activeTaskIndex ? "w-2.5 bg-primary/55 hover:bg-primary/75" : dayProgress?.completed ? "w-2.5 bg-primary/55 hover:bg-primary/75" : "w-2.5 bg-gray-300 dark:bg-zinc-600"}`}
                                             />
                                           );
                                         })}
@@ -7546,8 +7547,8 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                       return (
                         <div 
                           className={activeFullBleed 
-                            ? "w-full min-h-full bg-white dark:bg-zinc-900 px-6 sm:px-16 md:px-24 lg:px-32 py-12 md:py-20 text-left flex flex-col relative !transition-none" 
-                            : "p-6 bg-primary/5 rounded-2xl border border-primary/10 relative group text-left !transition-none"
+                            ? "w-full min-h-full bg-white dark:bg-zinc-900 px-4 sm:px-12 md:px-20 lg:px-24 py-12 md:py-20 text-left flex flex-col relative !transition-none" 
+                            : "px-4 sm:px-6 py-5 sm:py-6 bg-primary/5 rounded-2xl border border-primary/10 relative group text-left !transition-none"
                           }
                         >
                         {/* Header & Back/Focus Bar in Top */}
@@ -7614,7 +7615,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 isFullBleed={activeFullBleed}
                                 resetKey={`${dayContent?.day ?? 0}-single-${stepVerIdx}`}
                                 wrapperClassName={`text-gray-950 leading-tight ${activeFullBleed ? 'text-xl sm:text-2xl md:text-3xl' : 'text-lg sm:text-xl md:text-2xl leading-relaxed'} ${effectiveFootnote ? 'mb-3' : 'mb-6'}`}
-                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : ""}
+                                className={effectiveInputType === "none" ? (activeFullBleed ? "text-xl sm:text-2xl md:text-3xl leading-[1.5] text-gray-950" : "text-lg sm:text-xl md:text-2xl leading-relaxed text-gray-950") : "text-[18px] leading-relaxed text-gray-950"}
                               />
                               {effectiveFootnote && (
                                 <div className="mb-6 flex flex-col gap-4">
@@ -8328,7 +8329,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
                           {/* Move Progress Bar consistent throughout the Move and renews in new Move */}
                           {sprintMode === "guided" && (
-                            <div className="fixed bottom-0 left-0 right-0 h-1.5 bg-gray-100/90 backdrop-blur-sm z-55 select-none">
+                            <div className="fixed bottom-0 left-0 right-0 h-1.5 bg-gray-200/90 dark:bg-zinc-700/80 backdrop-blur-sm z-55 select-none">
                               <div 
                                 className="h-full bg-[#0E7850] transition-all duration-300 ease-out"
                                 style={{

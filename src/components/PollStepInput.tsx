@@ -385,7 +385,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
     setEditingDraft('');
   };
 
-  // Compact chip layout ONLY when >6 options AND neither editable nor labels enabled
+  // Full-width readable list layout when >6 options AND neither editable nor labels enabled
   if (baseItems.length > 6 && !isEditable && !hasLabels) {
     if (isMultiSelect) {
       return (
@@ -393,7 +393,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
           <p className={`${isFullBleed ? 'text-xs sm:text-sm font-black' : 'text-[10px] font-black'} uppercase text-primary tracking-widest pl-1 mb-3 animate-pulse flex items-center gap-2`}>
             <span>☑️ Select one or more:</span>
           </p>
-          <div className="flex flex-wrap gap-2 w-full">
+          <div className="flex flex-col gap-2.5 w-full">
             {baseItems.map((item, optIndex) => {
               const isLastTrigger = Boolean(
                 triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
@@ -407,10 +407,19 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                   type="button"
                   disabled={disabled}
                   onClick={() => handleToggleOption(item, optIndex)}
-                  className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border inline-flex items-center gap-1.5 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
+                  className={`w-full text-left ${isFullBleed ? 'px-5 py-3.5 text-[17px] sm:text-lg' : 'px-4 py-3 text-[15px] sm:text-base'} rounded-2xl font-bold tracking-normal transition-all border flex items-center justify-between gap-3 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary/10 text-primary border-primary shadow-xs' : 'bg-white border-primary/15 text-gray-800 hover:bg-primary/5 hover:border-primary/40'}`}
                 >
-                  <span>{item.displayOpt}</span>
-                  {isLastTrigger && <Tag className="w-3 h-3 shrink-0 opacity-80" />}
+                  <span className="min-w-0 break-words flex-1 inline-flex items-center gap-2">
+                    <span>{item.displayOpt}</span>
+                    {isLastTrigger && <Tag className="w-3.5 h-3.5 shrink-0 opacity-80" />}
+                  </span>
+                  <div className={`${isFullBleed ? 'w-5 h-5 rounded-md' : 'w-4 h-4 rounded'} border flex items-center justify-center shrink-0 transition-colors ${isSel ? 'border-primary bg-primary text-white' : 'border-gray-300 bg-white'}`}>
+                    {isSel && (
+                      <svg className={isFullBleed ? 'w-3.5 h-3.5 text-white' : 'w-2.5 h-2.5 text-white'} fill="none" stroke="currentColor" strokeWidth={4} viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                      </svg>
+                    )}
+                  </div>
                 </button>
               );
             })}
@@ -422,7 +431,7 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
 
     return (
       <div className="space-y-3 w-full">
-        <div className="flex flex-wrap gap-2 w-full">
+        <div className="flex flex-col gap-2.5 w-full">
           {baseItems.map((item, optIndex) => {
             const isLastTrigger = Boolean(
               triggerItem && (item.rawOpt === triggerItem.rawOpt || optIndex === baseItems.length - 1)
@@ -436,10 +445,17 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={() => handleToggleOption(item, optIndex)}
-                className={`${isFullBleed ? 'px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm' : 'px-3 py-1.5 text-[9px]'} rounded-full font-black uppercase tracking-widest transition-all border inline-flex items-center gap-1.5 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary text-white border-primary shadow-md' : 'bg-gray-50 border-gray-100 text-gray-400 hover:bg-gray-100 hover:text-gray-600'}`}
+                className={`w-full text-left ${isFullBleed ? 'px-5 py-3.5 text-[17px] sm:text-lg' : 'px-4 py-3 text-[15px] sm:text-base'} rounded-2xl font-bold tracking-normal transition-all border flex items-center justify-between gap-3 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${isSel ? 'bg-primary/10 text-primary border-primary shadow-xs' : 'bg-white border-primary/15 text-gray-800 hover:bg-primary/5 hover:border-primary/40'}`}
               >
-                <span>{item.displayOpt}</span>
-                {isLastTrigger && <Tag className="w-3 h-3 shrink-0 opacity-80" />}
+                <span className="min-w-0 break-words flex-1 inline-flex items-center gap-2">
+                  <span>{item.displayOpt}</span>
+                  {isLastTrigger && <Tag className="w-3.5 h-3.5 shrink-0 opacity-80" />}
+                </span>
+                <div className={`${isFullBleed ? 'w-5 h-5' : 'w-4 h-4'} rounded-full border flex items-center justify-center shrink-0 transition-colors ${isSel ? 'border-primary bg-primary' : 'border-gray-300 bg-white'}`}>
+                  {isSel && (
+                    <div className={`${isFullBleed ? 'w-2 h-2' : 'w-1.5 h-1.5'} rounded-full bg-white`} />
+                  )}
+                </div>
               </button>
             );
           })}
@@ -542,12 +558,12 @@ export const PollStepInput: React.FC<PollStepInputProps> = ({
                       }
                     }
                   }}
-                  className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-base sm:text-lg md:text-xl font-bold' : 'py-3 px-4 rounded-xl text-sm font-bold'} transition-all text-left border flex items-center justify-between gap-3 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${
+                  className={`w-full ${isFullBleed ? 'py-4 sm:py-5 px-5 sm:px-6 rounded-2xl text-[17px] sm:text-lg md:text-xl font-bold tracking-normal' : 'py-3.5 px-4 rounded-xl text-[15px] sm:text-base font-bold tracking-normal'} transition-all text-left border flex items-center justify-between gap-3 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${
                     isSel
                       ? 'bg-primary/10 border-primary text-primary'
                       : isEditable && isEditedItem
                         ? 'bg-amber-50/50 border-amber-300 text-gray-900'
-                        : 'bg-white border-primary/10 hover:border-primary/30 text-gray-700'
+                        : 'bg-white border-primary/10 hover:border-primary/30 text-gray-800'
                   }`}
                 >
                   <span className="min-w-0 break-words flex-1 inline-flex items-center gap-2 flex-wrap">
