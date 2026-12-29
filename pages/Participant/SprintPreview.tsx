@@ -23,7 +23,7 @@ import { userService, safeJSONStringify } from '../../services/userService';
 import PagedSprintDescription from '../../components/PagedSprintDescription';
 import { triggerHaptic, hapticPatterns, getSoundSettings } from '../../utils/haptics';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Eye, EyeOff, Mail, Youtube, Sparkles, ArrowRight, Minimize2, Copy, Check } from 'lucide-react';
+import { X, Eye, EyeOff, Mail, Youtube, Sparkles, ArrowRight, Minimize2, Copy, Check, AlignLeft, Tag } from 'lucide-react';
 
 import { toast } from 'sonner';
 import ActionStepConfirmModal from '../../components/ActionStepConfirmModal';
@@ -2222,6 +2222,8 @@ const SprintPreview: React.FC = () => {
         if (!day1Content) return false;
         const stepType = getStepInputType(day1Content, stepIndex, taskInputs, sprint?.dailyContent);
         if (stepType !== "tags") return false;
+        // When Tag Spread is explicitly ON, spread all linked tags directly into TagInput as editable chips
+        if (day1Content?.taskSpread?.[stepIndex] === true) return false;
         const tags = getLinkedTagsForStep(stepIndex);
         return tags.length >= 2;
     };
@@ -2448,20 +2450,35 @@ const SprintPreview: React.FC = () => {
         return Array.from(new Set(texts)).filter(Boolean).join(", ");
     };
 
+    const unwrapArrayToPlainText = (raw: string): string => {
+        const trimmed = String(raw || "").trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (Array.isArray(parsed)) {
+                    return parsed.map((v) => String(v || "").trim()).filter(Boolean).join(", ");
+                }
+            } catch {}
+        }
+        return raw;
+    };
+
     const getSpreadTagsForLoadedInputs = (stepIndex: number, currentInputs: string[]): string => {
         if (!day1Content) return "";
         const targetStepType = getStepInputType(day1Content, stepIndex, currentInputs, sprint?.dailyContent);
         if (targetStepType !== 'tags') return "";
-        const isSpreadEnabled = day1Content.taskSpread?.[stepIndex] !== false;
-        if (!isSpreadEnabled) return "";
+        const rawSpread = day1Content.taskSpread?.[stepIndex];
+        if (rawSpread === false) return "";
 
         const tags = getLinkedTagsForStep(stepIndex, currentInputs);
-        // When 2 or more tags reach a tags step, render per-label TagInputs rather than flat array spread
-        if (tags && tags.length >= 2) return "";
-        if (tags && tags.length > 0) {
+        if (!tags || tags.length === 0) return "";
+        // Explicit Tag Spread ON spreads ALL linked tags directly into TagInput as editable chips
+        if (rawSpread === true) {
             return JSON.stringify(tags);
         }
-        return "";
+        // Legacy unset spread: only flat-spread when a single tag reaches the step
+        if (tags.length >= 2) return "";
+        return JSON.stringify(tags);
     };
 
     useEffect(() => {
@@ -2825,8 +2842,9 @@ const SprintPreview: React.FC = () => {
                                                                     })}
                                                                 </div>
                                                                 <div className="space-y-2 pt-2 border-t border-gray-100">
-                                                                    <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
-                                                                        Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                                                                    <div className="text-xs font-black text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                                                                        <Tag className="w-3.5 h-3.5 text-primary shrink-0" />
+                                                                        <span>Tags for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:</span>
                                                                     </div>
                                                                     <TagInput
                                                                         value={tagVal}
@@ -2864,7 +2882,13 @@ const SprintPreview: React.FC = () => {
                                                     })()}
                                                 </div>
                                             ) : (
-                                                <div className="space-y-3">
+                                                <div className="space-y-2.5">
+                                                    {day1Content?.taskSpread?.[i] === true && (
+                                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                                                            <Tag className="w-3.5 h-3.5 shrink-0" />
+                                                            <span>Tag Input · Add, edit, or remove tags</span>
+                                                        </div>
+                                                    )}
                                                     <TagInput
                                                         value={taskInputs[i] || ""}
                                                         onChange={(newVal) => {
@@ -3263,18 +3287,26 @@ const SprintPreview: React.FC = () => {
                                                 })}
                                             </div>
                                         ) : (
-                                            <AutoGrowingTextarea
-                                                value={taskInputs[i] || ""}
-                                                onChange={(val) => {
-                                                    const newInputs = [...taskInputs];
-                                                    newInputs[i] = val;
-                                                    setTaskInputs(newInputs);
-                                                }}
-                                                placeholder={day1Content?.taskFills?.[i]
-                                                    ? formatInterpolatedText(day1Content.taskFills[i], day1Content, taskInputs, sprint?.dailyContent, undefined, user)
-                                                    : "What's on your mind..."}
-                                                className="w-full px-4 py-3 text-base rounded-xl bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none animate-fade-in"
-                                            />
+                                            <div className="space-y-2.5 animate-fade-in">
+                                                {day1Content?.taskSpread?.[i] === true && (
+                                                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                                                        <AlignLeft className="w-3.5 h-3.5 text-primary shrink-0" />
+                                                        <span>Text Input · Edit or expand your response</span>
+                                                    </div>
+                                                )}
+                                                <AutoGrowingTextarea
+                                                    value={day1Content?.taskSpread?.[i] === true ? unwrapArrayToPlainText(taskInputs[i] || "") : (taskInputs[i] || "")}
+                                                    onChange={(val) => {
+                                                        const newInputs = [...taskInputs];
+                                                        newInputs[i] = val;
+                                                        setTaskInputs(newInputs);
+                                                    }}
+                                                    placeholder={day1Content?.taskFills?.[i]
+                                                        ? formatInterpolatedText(day1Content.taskFills[i], day1Content, taskInputs, sprint?.dailyContent, undefined, user)
+                                                        : "What's on your mind..."}
+                                                    className="w-full px-4 py-3 text-base rounded-xl bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none"
+                                                />
+                                            </div>
                                         )
                                     )}
 
@@ -3333,7 +3365,7 @@ const SprintPreview: React.FC = () => {
                                                         );
                                                     })}
                                                 </div>
-                                            ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]")) ? (
+                                            ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (effectiveInputType !== "text" && effectiveInputType !== "" && effectiveInputType !== "undefined" && taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]")) ? (
                                                 <PollAnswerSummary value={taskInputs[i] || ""} />
                                             ) : (isLinkedTextStep(i) || isMultiTextStep(i)) && taskInputs[i]?.startsWith("{") ? (
                                                 <div className="space-y-2 w-full text-left font-medium">

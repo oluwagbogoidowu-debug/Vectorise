@@ -194,15 +194,20 @@ export const TagInput: React.FC<TagInputProps> = ({
 
   const tags = useMemo<string[]>(() => {
     if (!value) return [];
-    if (value.startsWith("[")) {
+    const trimmed = String(value).trim();
+    if (!trimmed || trimmed === "[]" || trimmed === "{}") return [];
+    if (trimmed.startsWith("[")) {
       try {
-        const parsed = JSON.parse(value);
-        if (Array.isArray(parsed)) return parsed.map(String);
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean);
       } catch {
         return [];
       }
     }
-    return value.split(",").filter(Boolean);
+    if (trimmed.startsWith("{")) {
+      return [];
+    }
+    return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
   }, [value]);
 
   useEffect(() => {

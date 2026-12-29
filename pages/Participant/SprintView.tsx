@@ -47,7 +47,7 @@ import { FullBleedProgressNoteSlide } from "../../components/FullBleedProgressNo
 
 import SprintCard from "../../components/SprintCard";
 import { PushToggle } from "../../components/PushToggle";
-import { BookOpen, Maximize2, Minimize2, Clock, Trash2, Plus, Check, Bell, X, MessageCircle, Menu, MoreVertical, Share2, RotateCcw, Sparkles, Layers, ArrowLeft, ArrowRight, CheckCircle2, Youtube, StickyNote, Save, Loader2, Lightbulb, ChevronRight, Trophy, Copy } from "lucide-react";
+import { BookOpen, Maximize2, Minimize2, Clock, Trash2, Plus, Check, Bell, X, MessageCircle, Menu, MoreVertical, Share2, RotateCcw, Sparkles, Layers, ArrowLeft, ArrowRight, CheckCircle2, Youtube, StickyNote, Save, Loader2, Lightbulb, ChevronRight, Trophy, Copy, AlignLeft, Tag } from "lucide-react";
 import ParticipantDrawerMenu from "../../components/ParticipantDrawerMenu";
 import AiResearchModal from "../../components/AiResearchModal";
 import { localNotificationScheduler, SprintReminderConfig } from "../../services/localNotificationScheduler";
@@ -3152,6 +3152,8 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     if (!dayContent) return false;
     const stepType = getStepInputType(dayContent, stepIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
     if (stepType !== "tags") return false;
+    // When Tag Spread is explicitly ON, spread all linked tags directly into TagInput as editable chips
+    if (dayContent?.taskSpread?.[stepIndex] === true) return false;
     const tags = getLinkedTagsForStep(stepIndex);
     return tags.length >= 2;
   };
@@ -3570,20 +3572,35 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     return Array.from(new Set(texts)).filter(Boolean).join(", ");
   };
 
+  const unwrapArrayToPlainText = (raw: string): string => {
+    const trimmed = String(raw || "").trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((v) => String(v || "").trim()).filter(Boolean).join(", ");
+        }
+      } catch {}
+    }
+    return raw;
+  };
+
   const getSpreadTagsForLoadedInputs = (stepIndex: number, currentInputs: string[]): string => {
     if (!dayContent) return "";
     const targetStepType = getStepInputType(dayContent, stepIndex, currentInputs, sprint?.dailyContent, enrollment?.progress);
     if (targetStepType !== "tags") return "";
-    const isSpreadEnabled = dayContent.taskSpread?.[stepIndex] !== false;
-    if (!isSpreadEnabled) return "";
+    const rawSpread = dayContent.taskSpread?.[stepIndex];
+    if (rawSpread === false) return "";
 
     const tags = getLinkedTagsForStep(stepIndex, currentInputs);
-    // When 2 or more tags reach a tags step, render them as per-label TagInputs rather than flat array spread
-    if (tags && tags.length >= 2) return "";
-    if (tags && tags.length > 0) {
+    if (!tags || tags.length === 0) return "";
+    // Explicit Tag Spread ON spreads ALL linked tags directly into TagInput as editable chips
+    if (rawSpread === true) {
       return JSON.stringify(tags);
     }
-    return "";
+    // Legacy unset spread: only flat-spread when a single tag reaches the step
+    if (tags.length >= 2) return "";
+    return JSON.stringify(tags);
   };
 
   const dayProgress = enrollment?.progress?.find((p) => p.day === viewingDay);
@@ -3954,12 +3971,17 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     }
 
     for (let idx = 0; idx < promptsLength; idx++) {
-      if (!loaded[idx] || loaded[idx].trim() === "" || loaded[idx] === "[]") {
-        const inputType = getStepInputType(dayContent, idx, loaded, sprint?.dailyContent, enrollment?.progress);
-        const isTags = inputType === "tags";
-        const isStrictText = !inputType || inputType === "text" || inputType === "undefined";
-        if (!isTags && !isStrictText) continue;
+      const inputType = getStepInputType(dayContent, idx, loaded, sprint?.dailyContent, enrollment?.progress);
+      const isTags = inputType === "tags";
+      const isStrictText = !inputType || inputType === "text" || inputType === "undefined";
+      if (!isTags && !isStrictText) continue;
 
+      // Never leave raw JSON array text inside a text-spread input
+      if (isStrictText && dayContent?.taskSpread?.[idx] === true && typeof loaded[idx] === "string" && loaded[idx].trim().startsWith("[")) {
+        loaded[idx] = unwrapArrayToPlainText(loaded[idx]);
+      }
+
+      if (!loaded[idx] || loaded[idx].trim() === "" || loaded[idx] === "[]") {
         if (isTags) {
           const isTagSpreadActive = dayContent?.taskSpread?.[idx] !== false;
           if (isTagSpreadActive) {
@@ -6605,8 +6627,9 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
                                             {/* Unique tag input for the clicked tag */}
                                             <div className="space-y-2 pt-2 border-t border-gray-100">
-                                              <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
-                                                Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                                              <div className="flex items-center gap-1.5 text-xs font-black text-gray-500 uppercase tracking-wider">
+                                                <Tag className="w-3.5 h-3.5 text-primary shrink-0" />
+                                                <span>Tags for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:</span>
                                               </div>
                                               <TagInput
                                                 value={tagVal}
@@ -6646,7 +6669,13 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                       })()}
                                     </div>
                                   ) : (
-                                    <div className="space-y-3">
+                                    <div className="space-y-2.5">
+                                      {dayContent?.taskSpread?.[i] === true && (
+                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                          <Tag className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Tag Input · Add, edit, or remove tags</span>
+                                        </div>
+                                      )}
                                       <TagInput
                                         value={taskInputs[i]}
                                         onChange={(newVal) => {
@@ -7107,19 +7136,27 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                       })}
                                     </div>
                                   ) : (
-                                    <AutoGrowingTextarea
-                                      value={taskInputs[i] || ""}
-                                      onChange={(val) => {
-                                        const newInputs = [...taskInputs];
-                                        newInputs[i] = val;
-                                        setTaskInputs(newInputs);
-                                      }}
-                                      placeholder={dayContent?.taskFills?.[i] 
-                                        ? formatInterpolatedText(dayContent.taskFills[i], dayContent, taskInputs, sprint?.dailyContent, undefined, user) 
-                                        : "What's on your mind..."}
-                                      isFullBleed={isFullBleed}
-                                      className={`w-full ${isFullBleed ? 'px-5 sm:px-6 py-4 sm:py-5 text-base sm:text-lg md:text-xl rounded-2xl' : 'px-4 py-3 text-base rounded-xl'} bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none animate-fade-in`}
-                                    />
+                                    <div className="space-y-2.5 animate-fade-in">
+                                      {dayContent?.taskSpread?.[i] === true && (
+                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                                          <AlignLeft className="w-3.5 h-3.5 text-primary shrink-0" />
+                                          <span>Text Input · Edit or expand your response</span>
+                                        </div>
+                                      )}
+                                      <AutoGrowingTextarea
+                                        value={dayContent?.taskSpread?.[i] === true ? unwrapArrayToPlainText(taskInputs[i] || "") : (taskInputs[i] || "")}
+                                        onChange={(val) => {
+                                          const newInputs = [...taskInputs];
+                                          newInputs[i] = val;
+                                          setTaskInputs(newInputs);
+                                        }}
+                                        placeholder={dayContent?.taskFills?.[i] 
+                                          ? formatInterpolatedText(dayContent.taskFills[i], dayContent, taskInputs, sprint?.dailyContent, undefined, user) 
+                                          : "What's on your mind..."}
+                                        isFullBleed={isFullBleed}
+                                        className={`w-full ${isFullBleed ? 'px-5 sm:px-6 py-4 sm:py-5 text-base sm:text-lg md:text-xl rounded-2xl' : 'px-4 py-3 text-base rounded-xl'} bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none`}
+                                      />
+                                    </div>
                                   ))}
                               {dayProgress?.completed && (
                                 <div className={`px-4 py-3 bg-white/50 border border-primary/10 rounded-xl text-base font-bold text-primary italic flex gap-2 overflow-hidden flex-wrap w-full items-center`}>
@@ -7184,7 +7221,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         );
                                       })}
                                     </div>
-                                  ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]"))
+                                  ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (effectiveInputType !== "text" && effectiveInputType !== "" && effectiveInputType !== "undefined" && taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]"))
                                     ? <PollAnswerSummary value={taskInputs[i] || ""} isFullBleed={isFullBleed} />
                                     : isLinkedTextStep(i) && taskInputs[i]?.startsWith("{") ? (
                                       <div className="space-y-2 w-full text-left font-medium">
@@ -7770,8 +7807,9 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                       </div>
 
                                       <div className="space-y-2 pt-2 border-t border-gray-100">
-                                        <div className="text-xs font-black text-gray-500 uppercase tracking-wider">
-                                          Answer for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:
+                                        <div className="text-xs font-black text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                                          <Tag className="w-3.5 h-3.5 text-primary shrink-0" />
+                                          <span>Tags for <span className="text-primary font-black">&quot;{activeTag}&quot;</span>:</span>
                                         </div>
                                         <TagInput
                                           value={tagVal}
@@ -7808,23 +7846,31 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 })()}
                               </div>
                             ) : (
-                              <TagInput
-                                value={taskInputs[0]}
-                                onChange={(newVal) => {
-                                  const newInputs = [...taskInputs];
-                                  newInputs[0] = newVal;
-                                  setTaskInputs(newInputs);
-                                }}
-                                onNext={() => {
-                                  const tagsVal = taskInputs[0];
-                                  const isValid = !!tagsVal && tagsVal !== "[]" && tagsVal !== "";
-                                  if (isValid && isProofMet) {
-                                    handleFinishDay();
-                                  }
-                                }}
-                                placeholder="One answer at a time, press Enter."
-                                isFullBleed={isFullBleed}
-                              />
+                              <div className="space-y-2.5">
+                                {dayContent?.taskSpread?.[0] === true && (
+                                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                    <Tag className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Tag Input · Add, edit, or remove tags</span>
+                                  </div>
+                                )}
+                                <TagInput
+                                  value={taskInputs[0]}
+                                  onChange={(newVal) => {
+                                    const newInputs = [...taskInputs];
+                                    newInputs[0] = newVal;
+                                    setTaskInputs(newInputs);
+                                  }}
+                                  onNext={() => {
+                                    const tagsVal = taskInputs[0];
+                                    const isValid = !!tagsVal && tagsVal !== "[]" && tagsVal !== "";
+                                    if (isValid && isProofMet) {
+                                      handleFinishDay();
+                                    }
+                                  }}
+                                  placeholder="One answer at a time, press Enter."
+                                  isFullBleed={isFullBleed}
+                                />
+                              </div>
                             )
                           ) : getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress) === "poll" ? (
                             <div className="space-y-3">
@@ -8133,19 +8179,27 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                               })()}
                             </div>
                           ) : (
-                            <AutoGrowingTextarea
-                              value={taskInputs[0] || ""}
-                              onChange={(val) => {
-                                const newInputs = [...taskInputs];
-                                newInputs[0] = val;
-                                setTaskInputs(newInputs);
-                              }}
-                              placeholder={dayContent?.taskFills?.[0] 
-                                ? formatInterpolatedText(dayContent.taskFills[0], dayContent, taskInputs, sprint?.dailyContent, undefined, user) 
-                                : "What's on your mind..."}
-                              isFullBleed={isFullBleed}
-                              className={`w-full ${isFullBleed ? 'px-5 sm:px-6 py-4 sm:py-5 text-base sm:text-lg md:text-xl rounded-2xl' : 'px-4 py-3 text-base rounded-xl'} bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none animate-fade-in`}
-                            />
+                            <div className="space-y-2.5 animate-fade-in">
+                              {dayContent?.taskSpread?.[0] === true && (
+                                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                                  <AlignLeft className="w-3.5 h-3.5 text-primary shrink-0" />
+                                  <span>Text Input · Edit or expand your response</span>
+                                </div>
+                              )}
+                              <AutoGrowingTextarea
+                                value={dayContent?.taskSpread?.[0] === true ? unwrapArrayToPlainText(taskInputs[0] || "") : (taskInputs[0] || "")}
+                                onChange={(val) => {
+                                  const newInputs = [...taskInputs];
+                                  newInputs[0] = val;
+                                  setTaskInputs(newInputs);
+                                }}
+                                placeholder={dayContent?.taskFills?.[0] 
+                                  ? formatInterpolatedText(dayContent.taskFills[0], dayContent, taskInputs, sprint?.dailyContent, undefined, user) 
+                                  : "What's on your mind..."}
+                                isFullBleed={isFullBleed}
+                                className={`w-full ${isFullBleed ? 'px-5 sm:px-6 py-4 sm:py-5 text-base sm:text-lg md:text-xl rounded-2xl' : 'px-4 py-3 text-base rounded-xl'} bg-white border border-primary/10 font-medium focus:ring-4 focus:ring-primary/5 focus:border-primary outline-none transition-all resize-none`}
+                              />
+                            </div>
                           ))}
                         {dayProgress?.completed && (
                           <div className={`px-4 py-3 bg-white/50 border border-primary/10 rounded-xl text-base font-bold text-primary italic flex gap-2 overflow-hidden flex-wrap w-full items-center`}>
@@ -8194,7 +8248,8 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                               </div>
                             ) : (() => {
                               const resolvedType = getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress);
-                              return resolvedType === "tags" || resolvedType === "poll" || (taskInputs[0] && taskInputs[0].trim().startsWith("[") && taskInputs[0].trim().endsWith("]"));
+                              const isStrictText0 = !resolvedType || resolvedType === "text" || resolvedType === "undefined";
+                              return resolvedType === "tags" || resolvedType === "poll" || (!isStrictText0 && taskInputs[0] && taskInputs[0].trim().startsWith("[") && taskInputs[0].trim().endsWith("]"));
                             })()
                               ? <PollAnswerSummary value={taskInputs[0] || ""} isFullBleed={isFullBleed} />
                               : isMultiTextStep(0) && taskInputs[0]?.startsWith("{") ? (

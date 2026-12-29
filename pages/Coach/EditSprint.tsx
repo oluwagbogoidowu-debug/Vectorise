@@ -5957,25 +5957,30 @@ const EditSprint: React.FC = () => {
                                                             </button>
                                                         )}
                                                         {(!activeInputType || activeInputType === 'text' || activeInputType === 'tags') && isLinkedFromPrevious && (() => {
-                                                            const isSpreadOn = activeInputType === 'tags'
+                                                            const isTagSpreadMode = activeInputType === 'tags';
+                                                            const isSpreadOn = isTagSpreadMode
                                                                 ? currentContent.taskSpread?.[index] !== false
                                                                 : currentContent.taskSpread?.[index] === true;
+                                                            const spreadLabel = isTagSpreadMode ? 'Tag Spread' : 'Text Spread';
+                                                            const spreadTitle = isTagSpreadMode
+                                                                ? 'Tag Spread: Brings items from the previous linked step into a tag input to edit, remove, or add tags.'
+                                                                : 'Text Spread: Brings text from the previous linked step into a text input to edit or expand.';
                                                             return (
                                                                 <button 
                                                                     type="button" 
                                                                     onClick={() => handleToggleSpread(index)}
                                                                     className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition-all ${isSpreadOn ? 'bg-primary/10 text-primary border border-primary/20 shadow-sm' : 'text-gray-400 hover:text-primary hover:bg-primary/5 border border-transparent'}`}
-                                                                    title="Spread Option: Receive input from previous linked step to edit/revise."
+                                                                    title={spreadTitle}
                                                                 >
                                                                     {isSpreadOn ? (
                                                                         <>
                                                                             <span className="text-[10px] text-primary mr-0.5">●</span>
-                                                                            <span>Spread</span>
+                                                                            <span>{spreadLabel}</span>
                                                                         </>
                                                                     ) : (
                                                                         <>
                                                                             <Sparkles size={14} />
-                                                                            <span>Spread</span>
+                                                                            <span>{spreadLabel}</span>
                                                                         </>
                                                                     )}
                                                                 </button>
