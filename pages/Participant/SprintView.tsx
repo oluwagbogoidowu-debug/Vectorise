@@ -2281,12 +2281,14 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   const normalizeStepAnswerForStorage = (
   rawAnswer: any,
   stepIndex: number,
-  dayContent: any
+  dayContent: any,
+  allInputs?: string[]
 ): string => {
   if (rawAnswer === undefined || rawAnswer === null) return "";
-  const rawType = Array.isArray(dayContent?.taskInputTypes) 
-    ? String(dayContent.taskInputTypes[stepIndex] || "text").trim().toLowerCase()
+  const resolvedType = dayContent
+    ? getStepInputType(dayContent, stepIndex, allInputs, sprint?.dailyContent, enrollment?.progress)
     : "text";
+  const rawType = String(resolvedType || "text").trim().toLowerCase();
 
   // If input type is none/informational/note: strictly empty string
   if (rawType === "none" || rawType === "note" || rawType === "informational") {
@@ -2366,7 +2368,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
   );
   const result: string[] = [];
   for (let i = 0; i < promptsCount; i++) {
-    result.push(normalizeStepAnswerForStorage(inputs[i], i, dayContent));
+    result.push(normalizeStepAnswerForStorage(inputs[i], i, dayContent, inputs));
   }
   return result;
 };
@@ -3141,7 +3143,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     const stepType = getStepInputType(dayContent, stepIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
     const isTextType = !stepType || stepType === "text" || stepType === "undefined";
     if (!isTextType || isMultiTextStep(stepIndex)) return false;
-    if (dayContent?.taskSpread?.[stepIndex]) return false;
+    if (dayContent?.taskSpread?.[stepIndex] === true) return false;
     const tags = getLinkedTagsForStep(stepIndex);
     return tags.length > 0;
   };
@@ -3309,7 +3311,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     sourceIndex: number;
   }> => {
     if (!dayContent) return [];
-    const type = String(dayContent.taskInputTypes?.[stepIndex] || "").trim().toLowerCase();
+    const type = getStepInputType(dayContent, stepIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
     const isText = type === "text" || type === "" || type === "undefined";
     if (!isText) return [];
 
@@ -3484,9 +3486,10 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     if (!dayContent) return "";
 
     const targetStepType = getStepInputType(dayContent, stepIndex, currentInputs, sprint?.dailyContent, enrollment?.progress);
-    if (targetStepType === "none" || targetStepType === "mark" || targetStepType === "note") return "";
+    const isStrictText = !targetStepType || targetStepType === "text" || targetStepType === "undefined";
+    if (!isStrictText) return "";
 
-    const isSpreadEnabled = Boolean(dayContent.taskSpread?.[stepIndex]);
+    const isSpreadEnabled = dayContent.taskSpread?.[stepIndex] === true;
     if (!isSpreadEnabled) return "";
 
     let sources: number[] = [];
@@ -3952,27 +3955,26 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
     for (let idx = 0; idx < promptsLength; idx++) {
       if (!loaded[idx] || loaded[idx].trim() === "" || loaded[idx] === "[]") {
-        const inputType = String(dayContent?.taskInputTypes?.[idx] || "").trim().toLowerCase();
-        if (inputType === "none" || inputType === "mark" || inputType === "note") continue;
-        const isSpreadActive = inputType === "tags"
-          ? dayContent?.taskSpread?.[idx] !== false
-          : Boolean(dayContent?.taskSpread?.[idx]);
-        if (isSpreadActive) {
-          if (inputType === "tags") {
+        const inputType = getStepInputType(dayContent, idx, loaded, sprint?.dailyContent, enrollment?.progress);
+        const isTags = inputType === "tags";
+        const isStrictText = !inputType || inputType === "text" || inputType === "undefined";
+        if (!isTags && !isStrictText) continue;
+
+        if (isTags) {
+          const isTagSpreadActive = dayContent?.taskSpread?.[idx] !== false;
+          if (isTagSpreadActive) {
             const spreadTags = getSpreadTagsForLoadedInputs(idx, loaded);
             if (spreadTags) loaded[idx] = spreadTags;
-          } else {
-            const spreadText = getSpreadTextForLoadedInputs(idx, loaded);
-            const fillText = dayContent?.taskFills?.[idx] ? formatInterpolatedText(dayContent.taskFills[idx], dayContent, loaded, sprint?.dailyContent, enrollment?.progress, user) : "";
-            if (fillText) {
-              loaded[idx] = fillText;
-            } else if (spreadText) {
-              loaded[idx] = spreadText;
-            }
           }
         } else {
+          const isTextSpreadActive = dayContent?.taskSpread?.[idx] === true;
           const fillText = dayContent?.taskFills?.[idx] ? formatInterpolatedText(dayContent.taskFills[idx], dayContent, loaded, sprint?.dailyContent, enrollment?.progress, user) : "";
-          if (fillText) loaded[idx] = fillText;
+          const spreadText = isTextSpreadActive ? getSpreadTextForLoadedInputs(idx, loaded) : "";
+          if (fillText) {
+            loaded[idx] = fillText;
+          } else if (spreadText) {
+            loaded[idx] = spreadText;
+          }
         }
       }
     }
@@ -4000,12 +4002,12 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
     if (lastSpreadStepKeyRef.current === visitKey) return;
     lastSpreadStepKeyRef.current = visitKey;
 
-    const type = String(dayContent.taskInputTypes?.[activeTaskIndex] || "").trim().toLowerCase();
+    const type = getStepInputType(dayContent, activeTaskIndex, taskInputs, sprint?.dailyContent, enrollment?.progress);
     const isText = type === "text" || type === "" || type === "undefined";
     const isTags = type === "tags";
     const isSpreadActive = isTags
       ? dayContent.taskSpread?.[activeTaskIndex] !== false
-      : Boolean(dayContent.taskSpread?.[activeTaskIndex]);
+      : (isText && dayContent.taskSpread?.[activeTaskIndex] === true);
 
     if ((isText || isTags) && !isMultiTextStep(activeTaskIndex)) {
       const currentValue = taskInputs[activeTaskIndex];
@@ -4858,7 +4860,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
         return val.trim().length > 0;
       }
       
-      if (!dayContent?.taskSpread?.[i] && isLinkedTextStep(i)) {
+      if (dayContent?.taskSpread?.[i] !== true && isLinkedTextStep(i)) {
         const tags = getLinkedTagsForStep(i);
         if (tags.length > 0) {
           try {
@@ -6383,7 +6385,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
 
                                 const baseVerIdx = resolveStepVersionIndex(i, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress);
                                 const effectiveInputType = getStepInputType(dayContent, i, taskInputs, sprint?.dailyContent, enrollment?.progress);
-                                const isLinkedTextOnly = !dayContent?.taskSpread?.[i] && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(i) && getLinkedTagsForStep(i).length > 0;
+                                const isLinkedTextOnly = dayContent?.taskSpread?.[i] !== true && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(i) && getLinkedTagsForStep(i).length > 0;
                                 const isLinkedTagsMulti = isLinkedTagsStep(i);
                                 const stepVerIdx = (isLinkedTextOnly || isLinkedTagsMulti) ? (activeTextTagIndexMap[i] || 0) : baseVerIdx;
                                 const effectivePrompt = getStepVersionValue(prompt, stepVerIdx);
@@ -6917,7 +6919,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         );
                                       })()}
                                     </div>
-                                  ) : !dayContent?.taskSpread?.[i] && isLinkedTextStep(i) && getLinkedTagsForStep(i).length > 0 ? (
+                                  ) : dayContent?.taskSpread?.[i] !== true && isLinkedTextStep(i) && getLinkedTagsForStep(i).length > 0 ? (
                                     <div className="space-y-4 animate-fade-in text-left">
                                       {(() => {
                                         const tags = getLinkedTagsForStep(i);
@@ -7182,7 +7184,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                         );
                                       })}
                                     </div>
-                                  ) : dayContent.taskInputTypes?.[i] === "tags" || dayContent.taskInputTypes?.[i] === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]"))
+                                  ) : effectiveInputType === "tags" || effectiveInputType === "poll" || (taskInputs[i] && taskInputs[i].trim().startsWith("[") && taskInputs[i].trim().endsWith("]"))
                                     ? <PollAnswerSummary value={taskInputs[i] || ""} isFullBleed={isFullBleed} />
                                     : isLinkedTextStep(i) && taskInputs[i]?.startsWith("{") ? (
                                       <div className="space-y-2 w-full text-left font-medium">
@@ -7362,7 +7364,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                                 stepCompleted = true;
                                               }
                                             }
-                                          } else if (!dayContent?.taskSpread?.[i] && isLinkedTextStep(i)) {
+                                          } else if (dayContent?.taskSpread?.[i] !== true && isLinkedTextStep(i)) {
                                             const tags = getLinkedTagsForStep(i);
                                             if (tags.length > 0) {
                                               try {
@@ -7598,7 +7600,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                         {(() => {
                           const baseVerIdx = resolveStepVersionIndex(0, dayContent, taskInputs, sprint?.dailyContent, enrollment?.progress);
                           const effectiveInputType = getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress);
-                          const isLinkedTextOnly = !dayContent?.taskSpread?.[0] && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(0) && getLinkedTagsForStep(0).length > 0;
+                          const isLinkedTextOnly = dayContent?.taskSpread?.[0] !== true && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(0) && getLinkedTagsForStep(0).length > 0;
                           const stepVerIdx = (isLinkedTextOnly || isLinkedTagsStep(0)) ? (activeTextTagIndexMap[0] || 0) : baseVerIdx;
                           const rawPrompt = dayContent?.taskPrompt || dayContent?.taskPrompts?.[0] || "";
                           const effectivePrompt = getStepVersionValue(rawPrompt, stepVerIdx);
@@ -7728,7 +7730,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                           );
                         })()}
                         {!dayProgress?.completed &&
-                          (dayContent?.taskInputTypes?.[0] === "tags" ? (
+                          (getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress) === "tags" ? (
                             isLinkedTagsStep(0) ? (
                               <div className="space-y-4 animate-fade-in text-left">
                                 {(() => {
@@ -7824,7 +7826,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 isFullBleed={isFullBleed}
                               />
                             )
-                          ) : dayContent?.taskInputTypes?.[0] === "poll" ? (
+                          ) : getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress) === "poll" ? (
                             <div className="space-y-3">
                               {/* AI Think & Suggest Options Banner - single-step mode */}
                               {Boolean(
@@ -7912,7 +7914,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 );
                               })()}
                             </div>
-                          ) : dayContent?.taskInputTypes?.[0] === "mark" ? (
+                          ) : getStepInputType(dayContent, 0, taskInputs, sprint?.dailyContent, enrollment?.progress) === "mark" ? (
                             <div className="space-y-4 animate-fade-in text-left">
                               <button
                                 type="button"
@@ -8067,7 +8069,7 @@ const SprintView: React.FC<SprintViewProps> = ({ isPreview = false, previewSprin
                                 );
                               })}
                             </div>
-                          ) : !dayContent?.taskSpread?.[0] && isLinkedTextStep(0) && getLinkedTagsForStep(0).length > 0 ? (
+                          ) : dayContent?.taskSpread?.[0] !== true && isLinkedTextStep(0) && getLinkedTagsForStep(0).length > 0 ? (
                             <div className="space-y-4 animate-fade-in text-left">
                               {(() => {
                                 const tags = getLinkedTagsForStep(0);

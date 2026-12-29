@@ -9,6 +9,7 @@ import { db, isFirebaseAdminAvailable } from './api/lib/firebaseAdmin';
 
 import provisionPartner from './api/admin/provision-partner';
 import deleteUserAdmin from './api/admin/delete-user';
+import deleteReviewAdmin from './api/admin/delete-review';
 import paymentSuccess from './api/payment-success';
 import initiatePayment from './api/flutterwave/initiate';
 import checkStatus from './api/flutterwave/check-status';
@@ -44,6 +45,7 @@ async function startServer() {
   // API Routes
   app.post('/api/admin/provision-partner', provisionPartner);
   app.post('/api/admin/delete-user', deleteUserAdmin);
+  app.post('/api/admin/delete-review', deleteReviewAdmin);
   app.post('/api/flutterwave/initiate', initiatePayment);
   app.get('/api/flutterwave/check-status', checkStatus);
   app.post('/api/flutterwave/webhook', webhook);

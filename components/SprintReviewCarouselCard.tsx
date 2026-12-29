@@ -84,10 +84,17 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({
       setReviews(deduped);
     };
 
+    const liveSourceReady = new Set<string>();
+
     // Subscribe to real-time updates for each matching sprint ID (same source as SprintReviewsModal)
     const unsubs = targetIds.map((id) =>
       sprintService.subscribeToSprintReviews(id, (data) => {
-        bySourceId.set(`sub_${id}`, Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        bySourceId.set(`sub_${id}`, list);
+        if (liveSourceReady.has(id) || list.length === 0) {
+          bySourceId.delete(`get_${id}`);
+        }
+        liveSourceReady.add(id);
         emitMerged();
       })
     );
@@ -97,8 +104,11 @@ const SprintReviewCarouselCard: React.FC<SprintReviewCarouselCardProps> = ({
       targetIds.map(async (id) => {
         try {
           const fetched = await sprintService.getReviewsForSprint(id);
-          if (fetched.length > 0) {
+          if (!isActive) return;
+          if (fetched.length > 0 && !bySourceId.has(`sub_${id}`)) {
             bySourceId.set(`get_${id}`, fetched);
+          } else {
+            bySourceId.delete(`get_${id}`);
           }
         } catch (e) {}
       })

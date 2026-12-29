@@ -260,7 +260,11 @@ export default function DailyActionWorkspace({
         taskMultiTextLabels: safeMultiTextLabels,
         taskMultiTextSignals: safeMultiTextSignals,
         taskMultiTextTags: safeMultiTextTags,
-        taskMultiTextLinks: safeMultiTextLinks
+        taskMultiTextLinks: safeMultiTextLinks,
+        taskInputTypes: Array.isArray((content as any).taskInputTypes) ? (content as any).taskInputTypes : paddedPrompts.map(() => 'text'),
+        taskSpread: Array.isArray((content as any).taskSpread) ? (content as any).taskSpread : [],
+        taskLinkedToNext: Array.isArray((content as any).taskLinkedToNext) ? (content as any).taskLinkedToNext : [],
+        taskLinkedSources: Array.isArray((content as any).taskLinkedSources) ? (content as any).taskLinkedSources : []
     } as any;
   };
 
@@ -664,7 +668,21 @@ export default function DailyActionWorkspace({
       let currentSpread = Array.isArray(currentDC.taskSpread) ? [...currentDC.taskSpread] : [];
       let currentPollLinks = Array.isArray(currentDC.taskPollOptionLinks) ? [...currentDC.taskPollOptionLinks] : [];
 
-      if (value !== 'tags' && currentLinked.length > index) {
+      const padSpreadPreservingTags = (arr: (boolean | null | undefined)[], targetIdx: number) => {
+        while (arr.length <= targetIdx) {
+          const padIdx = arr.length;
+          const padVerIdx = activeStepVersionMap[`${dayNum}-${padIdx}`] || 0;
+          const padType = getStepVersionValue(types[padIdx] || 'text', padVerIdx, 'text').trim().toLowerCase();
+          const padHasIncoming =
+            (padIdx > 0 && Boolean(currentLinked[padIdx - 1])) ||
+            (Array.isArray(currentSources[padIdx]) && currentSources[padIdx].length > 0);
+          arr.push(padType === 'tags' && padHasIncoming ? true : false);
+        }
+      };
+
+      const updatedStepVersions = parseStepVersions(types[index]).map(v => v.trim().toLowerCase());
+      const updatedHasTagsVersion = updatedStepVersions.includes('tags');
+      if (!updatedHasTagsVersion && currentLinked.length > index) {
         currentLinked[index] = false;
       }
 
@@ -674,26 +692,32 @@ export default function DailyActionWorkspace({
         if (index > 0 && currentLinked.length > index - 1) {
           currentLinked[index - 1] = false;
         }
-        while (currentSpread.length <= index) currentSpread.push(false);
+        padSpreadPreservingTags(currentSpread, index);
         currentSpread[index] = false;
         if (currentPollLinks.length > index) {
           currentPollLinks[index] = undefined;
         }
       } else if (value === 'tags') {
         const hasIncoming = (index > 0 && Boolean(currentLinked[index - 1])) || (Array.isArray(currentSources[index]) && currentSources[index].length > 0);
-        if (hasIncoming) {
-          while (currentSpread.length <= index) currentSpread.push(false);
-          currentSpread[index] = true;
+        padSpreadPreservingTags(currentSpread, index);
+        currentSpread[index] = hasIncoming ? true : false;
+      } else if (value === 'text') {
+        if (currentSpread.length > index && currentSpread[index] === true) {
+          const prevEffType = getStepVersionValue(rawType, activeVerIdx, 'text').trim().toLowerCase();
+          if (prevEffType !== 'text' && prevEffType !== '') {
+            currentSpread[index] = false;
+          }
         }
       }
 
       for (let i = 0; i < types.length; i++) {
-        const iVerIdx = activeStepVersionMap[`${dayNum}-${i}`] || 0;
-        const effType = getStepVersionValue(types[i], iVerIdx, 'text');
-        if (effType !== 'tags' && currentLinked.length > i) {
+        const versionsForI = parseStepVersions(types[i] || 'text').map(v => (v || 'text').trim().toLowerCase());
+        const hasTagsVer = versionsForI.includes('tags');
+        const allNonInput = versionsForI.length > 0 && versionsForI.every(v => v === 'none' || v === 'mark' || v === 'note');
+        if (!hasTagsVer && currentLinked.length > i) {
           currentLinked[i] = false;
         }
-        if (effType === 'none' || effType === 'mark' || effType === 'note') {
+        if (allNonInput) {
           currentSources = currentSources.map(sources =>
             Array.isArray(sources) ? sources.filter(srcIdx => srcIdx !== i) : []
           );
@@ -914,14 +938,22 @@ export default function DailyActionWorkspace({
 
   const handleToggleSpread = (dayNum: number, index: number) => {
     const dayContent = getDailyContentForDay(dayNum);
-    const spread = [...(dayContent.taskSpread || [])];
+    const spread: any[] = [...(dayContent.taskSpread || [])];
     while (spread.length <= index) {
       const padIdx = spread.length;
       const padVerIdx = activeStepVersionMap[`${dayNum}-${padIdx}`] || 0;
-      const padType = getStepVersionValue(dayContent.taskInputTypes?.[padIdx] || 'text', padVerIdx, 'text');
-      spread.push(padIdx === index && padType === 'tags' ? true : false);
+      const padType = getStepVersionValue(dayContent.taskInputTypes?.[padIdx] || 'text', padVerIdx, 'text').trim().toLowerCase();
+      const padHasIncoming =
+        (padIdx > 0 && Boolean(dayContent.taskLinkedToNext?.[padIdx - 1])) ||
+        (Array.isArray(dayContent.taskLinkedSources?.[padIdx]) && dayContent.taskLinkedSources[padIdx].length > 0);
+      spread.push(padType === 'tags' && padHasIncoming ? true : false);
     }
-    spread[index] = !spread[index];
+    const targetVerIdx = activeStepVersionMap[`${dayNum}-${index}`] || 0;
+    const targetType = getStepVersionValue(dayContent.taskInputTypes?.[index] || 'text', targetVerIdx, 'text').trim().toLowerCase();
+    const currentIsOn = targetType === 'tags'
+      ? spread[index] !== false
+      : spread[index] === true;
+    spread[index] = !currentIsOn;
     updateFieldForDay(dayNum, 'taskSpread', spread);
   };
 
@@ -1026,8 +1058,16 @@ export default function DailyActionWorkspace({
 
       linked[index] = newState;
       const spread = [...(currentDC.taskSpread || [])];
-      if (newState && nextType === 'tags') {
-        while (spread.length <= index + 1) spread.push(false);
+      if (newState && nextType?.trim().toLowerCase() === 'tags') {
+        while (spread.length <= index + 1) {
+          const padIdx = spread.length;
+          const padVerIdx = activeStepVersionMap[`${dayNum}-${padIdx}`] || 0;
+          const padType = getStepVersionValue(types[padIdx] || 'text', padVerIdx, 'text').trim().toLowerCase();
+          const padHasIncoming =
+            (padIdx > 0 && Boolean(linked[padIdx - 1])) ||
+            (Array.isArray(currentDC.taskLinkedSources?.[padIdx]) && currentDC.taskLinkedSources[padIdx].length > 0);
+          spread.push(padType === 'tags' && padHasIncoming ? true : false);
+        }
         spread[index + 1] = true;
       }
 
@@ -1093,8 +1133,16 @@ export default function DailyActionWorkspace({
       sources[index] = updatedSources;
 
       const spread = [...(currentDC.taskSpread || [])];
-      if (targetType === 'tags') {
-        while (spread.length <= index) spread.push(false);
+      if (targetType.trim().toLowerCase() === 'tags') {
+        while (spread.length <= index) {
+          const padIdx = spread.length;
+          const padVerIdx = activeStepVersionMap[`${dayNum}-${padIdx}`] || 0;
+          const padType = getStepVersionValue(currentDC.taskInputTypes?.[padIdx] || 'text', padVerIdx, 'text').trim().toLowerCase();
+          const padHasIncoming =
+            (padIdx > 0 && Boolean(currentDC.taskLinkedToNext?.[padIdx - 1])) ||
+            (Array.isArray(sources[padIdx]) && sources[padIdx].length > 0);
+          spread.push(padType === 'tags' && padHasIncoming ? true : false);
+        }
         const hasPrevLink = index > 0 && Boolean(currentDC.taskLinkedToNext?.[index - 1]);
         spread[index] = updatedSources.length > 0 || hasPrevLink;
       }
@@ -1131,7 +1179,16 @@ export default function DailyActionWorkspace({
 
       const spread = [...(currentDC.taskSpread || [])];
       const hasPrevLink = index > 0 && Boolean(currentDC.taskLinkedToNext?.[index - 1]);
-      if (!hasPrevLink && spread.length > index) {
+      if (!hasPrevLink) {
+        while (spread.length <= index) {
+          const padIdx = spread.length;
+          const padVerIdx = activeStepVersionMap[`${dayNum}-${padIdx}`] || 0;
+          const padType = getStepVersionValue(currentDC.taskInputTypes?.[padIdx] || 'text', padVerIdx, 'text').trim().toLowerCase();
+          const padHasIncoming =
+            (padIdx > 0 && Boolean(currentDC.taskLinkedToNext?.[padIdx - 1])) ||
+            (Array.isArray(sources[padIdx]) && sources[padIdx].length > 0);
+          spread.push(padType === 'tags' && padHasIncoming ? true : false);
+        }
         spread[index] = false;
       }
 
@@ -2319,7 +2376,7 @@ export default function DailyActionWorkspace({
                             {(!activeInputType || activeInputType === 'text' || activeInputType === 'tags') && isLinkedFromPrevious && (() => {
                               const isSpreadOn = activeInputType === 'tags'
                                 ? dayContent.taskSpread?.[activeIdx] !== false
-                                : Boolean(dayContent.taskSpread?.[activeIdx]);
+                                : dayContent.taskSpread?.[activeIdx] === true;
                               return (
                                 <button 
                                   type="button" 

@@ -2027,7 +2027,7 @@ const SprintPreview: React.FC = () => {
         sourceIndex: number;
     }> => {
         if (!day1Content) return [];
-        const type = String(day1Content.taskInputTypes?.[stepIndex] || "").trim().toLowerCase();
+        const type = getStepInputType(day1Content, stepIndex, taskInputs, sprint?.dailyContent);
         const isText = type === "text" || type === "" || type === "undefined";
         if (!isText) return [];
 
@@ -2213,7 +2213,7 @@ const SprintPreview: React.FC = () => {
         const stepType = getStepInputType(day1Content, stepIndex, taskInputs, sprint?.dailyContent);
         const isTextType = !stepType || stepType === "text" || stepType === "undefined";
         if (!isTextType || isMultiTextStep(stepIndex)) return false;
-        if (day1Content?.taskSpread?.[stepIndex]) return false;
+        if (day1Content?.taskSpread?.[stepIndex] === true) return false;
         const tags = getLinkedTagsForStep(stepIndex);
         return tags.length > 0;
     };
@@ -2277,7 +2277,7 @@ const SprintPreview: React.FC = () => {
             } catch (e) {}
             return val.trim().length > 0;
         }
-        if (!day1Content?.taskSpread?.[i] && isLinkedTextStep(i)) {
+        if (day1Content?.taskSpread?.[i] !== true && isLinkedTextStep(i)) {
             const tags = getLinkedTagsForStep(i);
             if (tags.length > 0) {
                 try {
@@ -2367,9 +2367,10 @@ const SprintPreview: React.FC = () => {
         if (!day1Content) return "";
 
         const targetStepType = getStepInputType(day1Content, stepIndex, currentInputs, sprint?.dailyContent);
-        if (targetStepType === 'none' || targetStepType === 'mark' || targetStepType === 'note') return "";
+        const isStrictText = !targetStepType || targetStepType === 'text' || targetStepType === 'undefined';
+        if (!isStrictText) return "";
 
-        const isSpreadEnabled = Boolean(day1Content.taskSpread?.[stepIndex]);
+        const isSpreadEnabled = day1Content.taskSpread?.[stepIndex] === true;
         if (!isSpreadEnabled) return "";
 
         let sources: number[] = [];
@@ -2470,12 +2471,12 @@ const SprintPreview: React.FC = () => {
         if (lastSpreadStepKeyRef.current === visitKey) return;
         lastSpreadStepKeyRef.current = visitKey;
 
-        const type = String(day1Content.taskInputTypes?.[activeTaskIndex] || "").trim().toLowerCase();
+        const type = getStepInputType(day1Content, activeTaskIndex, taskInputs, sprint?.dailyContent);
         const isText = type === "text" || type === "" || type === "undefined";
         const isTags = type === "tags";
         const isSpreadActive = isTags
             ? day1Content.taskSpread?.[activeTaskIndex] !== false
-            : Boolean(day1Content.taskSpread?.[activeTaskIndex]);
+            : (isText && day1Content.taskSpread?.[activeTaskIndex] === true);
 
         if ((isText || isTags) && !isMultiTextStep(activeTaskIndex)) {
             const currentValue = taskInputs[activeTaskIndex];
@@ -2657,7 +2658,7 @@ const SprintPreview: React.FC = () => {
 
                             const baseVerIdx = resolveStepVersionIndex(i, day1Content, taskInputs, sprint?.dailyContent);
                             const effectiveInputType = getStepInputType(day1Content, i, taskInputs, sprint?.dailyContent);
-                            const isLinkedTextOnly = !day1Content?.taskSpread?.[i] && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(i) && getLinkedTagsForStep(i).length > 0;
+                            const isLinkedTextOnly = day1Content?.taskSpread?.[i] !== true && (!effectiveInputType || effectiveInputType === "text") && !isMultiTextStep(i) && getLinkedTagsForStep(i).length > 0;
                             const isLinkedTagsMulti = isLinkedTagsStep(i);
                             const stepVerIdx = (isLinkedTextOnly || isLinkedTagsMulti) ? (activeTextTagIndexMap[i] || 0) : baseVerIdx;
                             const effectivePrompt = getStepVersionValue(prompt, stepVerIdx);
@@ -3092,7 +3093,7 @@ const SprintPreview: React.FC = () => {
                                                     );
                                                 })()}
                                             </div>
-                                        ) : !day1Content?.taskSpread?.[i] && isLinkedTextStep(i) && getLinkedTagsForStep(i).length > 0 ? (
+                                        ) : day1Content?.taskSpread?.[i] !== true && isLinkedTextStep(i) && getLinkedTagsForStep(i).length > 0 ? (
                                             <div className="space-y-4 animate-fade-in text-left">
                                                 {(() => {
                                                     const tags = getLinkedTagsForStep(i);

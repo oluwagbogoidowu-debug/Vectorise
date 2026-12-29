@@ -72,11 +72,28 @@ const SprintReviewsModal: React.FC<SprintReviewsModalProps> = ({
         try {
             await sprintService.deleteReview(sprint.id, reviewToDelete);
             const targetId = reviewToDelete.id;
-            const targetPid = (reviewToDelete.participantId || '').trim();
+            const targetPid = (reviewToDelete.participantId || '').trim().toLowerCase();
+            const targetName = (reviewToDelete.userName || '').trim().toLowerCase();
+            const targetComment = (reviewToDelete.comment || '').trim().toLowerCase();
+            const targetRating = Number(reviewToDelete.rating) || 0;
             setReviews((prev) =>
                 prev.filter((r) => {
                     if (r.id === targetId) return false;
-                    if (targetPid && (r.participantId || '').trim() === targetPid) return false;
+                    const rPid = (r.participantId || '').trim().toLowerCase();
+                    if (targetPid && rPid === targetPid) return false;
+                    if (!targetPid && !rPid) {
+                        const rName = (r.userName || '').trim().toLowerCase();
+                        const rComment = (r.comment || '').trim().toLowerCase();
+                        const rRating = Number(r.rating) || 0;
+                        if (
+                            (targetName || targetComment) &&
+                            rName === targetName &&
+                            rComment === targetComment &&
+                            (!targetRating || rRating === targetRating)
+                        ) {
+                            return false;
+                        }
+                    }
                     return true;
                 })
             );

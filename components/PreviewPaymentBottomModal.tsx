@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { CheckCircle2, Circle, Coins, X, ArrowRight, Info, ChevronDown, Check } from 'lucide-react';
+import { CheckCircle2, Circle, Coins, X, ArrowRight, Info, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
@@ -103,7 +103,7 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
   useEffect(() => {
     if (!isOpen) return;
     setChosenTier(resolvedPreselectedTier);
-    setShowTierInfo(false);
+    setShowTierInfo(!resolvedPreselectedTier);
     setIsProcessing(false);
   }, [isOpen, resolvedPreselectedTier]);
 
@@ -307,60 +307,79 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
               )}
             </div>
 
-            {/* Dropdown Tier Selection when NOT preselected */}
+            {/* Tier Selection via Info Cards (shown by default when NOT preselected) */}
             {!isTierPreselected && (
-              <div className="pt-4 pb-3 border-b border-gray-200 dark:border-zinc-800/90">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <label
-                    htmlFor="move2-tier-select"
-                    className="text-sm font-semibold text-gray-950 dark:text-white"
-                  >
-                    Choose access tier
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowTierInfo((prev) => !prev)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                      showTierInfo
-                        ? 'bg-[#0E7850]/10 border-[#0E7850]/30 text-[#0E7850] dark:text-[#16B976]'
-                        : 'bg-gray-50 dark:bg-zinc-900 border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:border-gray-300 dark:hover:border-zinc-600'
-                    }`}
-                    aria-expanded={showTierInfo}
-                    aria-label="Compare what each tier offers"
-                    title="What each tier offers"
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                    <span>{showTierInfo ? 'Hide info' : 'Tier info'}</span>
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <select
-                    id="move2-tier-select"
-                    value={chosenTier || ''}
-                    disabled={isProcessing}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'standard' || val === 'complete') {
-                        setChosenTier(val);
-                      } else {
-                        setChosenTier(null);
-                      }
-                    }}
-                    className="w-full appearance-none rounded-2xl border border-gray-200 dark:border-zinc-700 bg-gray-50/70 dark:bg-zinc-900 px-4 py-3 pr-10 text-sm font-semibold text-gray-950 dark:text-white focus:outline-none focus:border-[#0E7850] dark:focus:border-[#16B976] transition-colors cursor-pointer"
-                  >
-                    <option value="">Select 01. Standard or 02. Complete Access...</option>
-                    <option value="standard">01. Standard Access</option>
-                    <option value="complete">02. Complete Access</option>
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-gray-400 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <div className="pt-4 pb-3.5 border-b border-gray-200 dark:border-zinc-800/90">
+                <p className="text-sm font-semibold text-gray-950 dark:text-white mb-2.5">
+                  Choose access tier
+                </p>
+                <div className="space-y-2.5">
+                  {[tiers.standard, tiers.complete].map((tier) => {
+                    const pricing = getTierPricing(tier.id);
+                    const isThisTier = chosenTier === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        disabled={isProcessing}
+                        onClick={() => !isProcessing && setChosenTier(tier.id)}
+                        aria-pressed={isThisTier}
+                        className={`w-full text-left rounded-2xl border p-3.5 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-75 ${
+                          isThisTier
+                            ? 'border-[#0E7850] dark:border-[#16B976] bg-[#0E7850]/[0.05] dark:bg-[#16B976]/[0.08] ring-1 ring-[#0E7850]/20 dark:ring-[#16B976]/25'
+                            : 'border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-900/50 hover:border-gray-300 dark:hover:border-zinc-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            {isThisTier ? (
+                              <CheckCircle2 className="w-4 h-4 text-[#0E7850] dark:text-[#16B976] shrink-0 mt-0.5" />
+                            ) : (
+                              <Circle className="w-4 h-4 text-gray-300 dark:text-zinc-600 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-gray-950 dark:text-white">
+                                {tier.number} {tier.name}
+                              </div>
+                              <div className="text-[11px] font-medium text-[#0E7850] dark:text-[#16B976] mt-0.5">
+                                {tier.badge}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-xs font-bold text-gray-950 dark:text-white tabular-nums">
+                              {isFreeSprint || pricing.cashPrice === 0
+                                ? 'FREE'
+                                : `${tier.currencySymbol}${pricing.cashPrice.toLocaleString()}`}
+                            </div>
+                            {!isFreeSprint && pricing.coinCost > 0 && (
+                              <div className="text-[11px] font-semibold text-gray-500 dark:text-zinc-400">
+                                {pricing.coinCost} coins
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <ul className="space-y-1.5 border-t border-gray-200/70 dark:border-zinc-800 pt-2">
+                          {tier.features.map((feat, idx) => (
+                            <li
+                              key={idx}
+                              className="flex items-start gap-2 text-xs text-gray-600 dark:text-zinc-300 leading-snug"
+                            >
+                              <Check className="w-3.5 h-3.5 text-[#0E7850] dark:text-[#16B976] shrink-0 mt-0.5" />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Accordion Details Panel: shows what 01. Standard & 02. Complete Access offer */}
+            {/* Accordion Details Panel when tier WAS preselected on the sprint description page */}
             <AnimatePresence initial={false}>
-              {showTierInfo && (
+              {isTierPreselected && showTierInfo && chosenTier && (
                 <motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
@@ -368,30 +387,12 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
                   transition={{ duration: 0.22 }}
                   className="overflow-hidden border-b border-gray-200 dark:border-zinc-800/90"
                 >
-                  <div className="py-3.5 space-y-2.5">
-                    {(isTierPreselected && chosenTier
-                      ? [tiers[chosenTier]]
-                      : [tiers.standard, tiers.complete]
-                    ).map((tier) => {
+                  <div className="py-3.5">
+                    {(() => {
+                      const tier = tiers[chosenTier];
                       const pricing = getTierPricing(tier.id);
-                      const isThisTier = chosenTier === tier.id;
                       return (
-                        <div
-                          key={tier.id}
-                          onClick={() => {
-                            if (!isTierPreselected && !isProcessing) {
-                              setChosenTier(tier.id);
-                              setShowTierInfo(false);
-                            }
-                          }}
-                          className={`rounded-2xl border p-3.5 transition-all ${
-                            !isTierPreselected ? 'cursor-pointer' : ''
-                          } ${
-                            isThisTier
-                              ? 'border-[#0E7850] dark:border-[#16B976] bg-[#0E7850]/[0.04] dark:bg-[#16B976]/[0.06]'
-                              : 'border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-900/50 hover:border-gray-300 dark:hover:border-zinc-700'
-                          }`}
-                        >
+                        <div className="rounded-2xl border border-[#0E7850] dark:border-[#16B976] bg-[#0E7850]/[0.04] dark:bg-[#16B976]/[0.06] p-3.5">
                           <div className="flex items-start justify-between gap-2 mb-2">
                             <div>
                               <div className="text-xs font-bold text-gray-950 dark:text-white">
@@ -403,12 +404,15 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
                             </div>
                             <div className="text-right shrink-0">
                               <div className="text-xs font-bold text-gray-950 dark:text-white tabular-nums">
-                                {tier.currencySymbol}
-                                {pricing.cashPrice.toLocaleString()}
+                                {isFreeSprint || pricing.cashPrice === 0
+                                  ? 'FREE'
+                                  : `${tier.currencySymbol}${pricing.cashPrice.toLocaleString()}`}
                               </div>
-                              <div className="text-[11px] font-semibold text-gray-500 dark:text-zinc-400">
-                                {pricing.coinCost} coins
-                              </div>
+                              {!isFreeSprint && pricing.coinCost > 0 && (
+                                <div className="text-[11px] font-semibold text-gray-500 dark:text-zinc-400">
+                                  {pricing.coinCost} coins
+                                </div>
+                              )}
                             </div>
                           </div>
                           <ul className="space-y-1.5 border-t border-gray-200/70 dark:border-zinc-800 pt-2">
@@ -424,7 +428,7 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
                           </ul>
                         </div>
                       );
-                    })}
+                    })()}
                   </div>
                 </motion.div>
               )}
@@ -603,7 +607,7 @@ export const PreviewPaymentBottomModal: React.FC<PreviewPaymentBottomModalProps>
             ) : (
               <div className="py-5 text-center border-b border-gray-200/70 dark:border-zinc-800/80">
                 <p className="text-xs font-medium text-gray-500 dark:text-zinc-400 leading-relaxed">
-                  Select a tier above to see the price, exact coins needed, and unlock options.
+                  Tap a tier above to see your balance and unlock options.
                 </p>
               </div>
             )}

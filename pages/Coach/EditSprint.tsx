@@ -1956,8 +1956,22 @@ const EditSprint: React.FC = () => {
             ? [...(updatedDailyContent[existingContentIndex].taskPollOptionLinks || [])]
             : [];
 
-        // Outgoing link-to-next is only available for tags steps
-        if (type !== 'tags' && currentLinked.length > index) {
+        const padSpreadPreservingTags = (arr: (boolean | null | undefined)[], targetIdx: number) => {
+            while (arr.length <= targetIdx) {
+                const padIdx = arr.length;
+                const padRawType = currentTypes[padIdx] || 'text';
+                const padType = getStepVersionValue(padRawType, activeStepVersionMap[padIdx] || 0, 'text');
+                const padHasIncoming =
+                    (padIdx > 0 && Boolean(currentLinked[padIdx - 1])) ||
+                    (Array.isArray(currentSources[padIdx]) && currentSources[padIdx].length > 0);
+                arr.push(padType === 'tags' && padHasIncoming ? true : false);
+            }
+        };
+
+        // Outgoing link-to-next is only available for tags steps (check all versions)
+        const updatedStepVersions = parseStepVersions(currentTypes[index]).map(v => v.trim().toLowerCase());
+        const updatedHasTagsVersion = updatedStepVersions.includes('tags');
+        if (!updatedHasTagsVersion && currentLinked.length > index) {
             currentLinked[index] = false;
         }
 
@@ -1968,25 +1982,38 @@ const EditSprint: React.FC = () => {
             if (index > 0 && currentLinked.length > index - 1) {
                 currentLinked[index - 1] = false;
             }
-            while (currentSpread.length <= index) currentSpread.push(false);
+            padSpreadPreservingTags(currentSpread, index);
             currentSpread[index] = false;
             if (currentPollLinks.length > index) {
                 currentPollLinks[index] = undefined;
             }
         } else if (type === 'tags') {
             const hasIncoming = (index > 0 && Boolean(currentLinked[index - 1])) || (Array.isArray(currentSources[index]) && currentSources[index].length > 0);
+            padSpreadPreservingTags(currentSpread, index);
             if (hasIncoming) {
-                while (currentSpread.length <= index) currentSpread.push(false);
                 currentSpread[index] = true;
+            } else {
+                currentSpread[index] = false;
+            }
+        } else if (type === 'text') {
+            // Switching away from tags/poll to text must never inherit tags spread automatically
+            if (currentSpread.length > index && currentSpread[index] === true) {
+                const prevRawType = existingContentIndex >= 0 ? updatedDailyContent[existingContentIndex].taskInputTypes?.[index] : undefined;
+                const prevEffType = getStepVersionValue(prevRawType || 'text', activeVerIdx, 'text').trim().toLowerCase();
+                if (prevEffType !== 'text' && prevEffType !== '') {
+                    currentSpread[index] = false;
+                }
             }
         }
 
         for (let i = 0; i < currentTypes.length; i++) {
-            const effType = getStepVersionValue(currentTypes[i], activeVerIdx, 'text');
-            if (effType !== 'tags' && currentLinked.length > i) {
+            const versionsForI = parseStepVersions(currentTypes[i] || 'text').map(v => (v || 'text').trim().toLowerCase());
+            const hasTagsVer = versionsForI.includes('tags');
+            const allNonInput = versionsForI.length > 0 && versionsForI.every(v => v === 'none' || v === 'mark' || v === 'note');
+            if (!hasTagsVer && currentLinked.length > i) {
                 currentLinked[i] = false;
             }
-            if (effType === 'none' || effType === 'mark' || effType === 'note') {
+            if (allNonInput) {
                 currentSources = currentSources.map(sources =>
                     Array.isArray(sources) ? sources.filter(srcIdx => srcIdx !== i) : []
                 );
@@ -2100,12 +2127,26 @@ const EditSprint: React.FC = () => {
         const newState = !currentLinked[index];
 
         const nextStepExists = currentPrompts.length > index + 1;
-        const nextType = nextStepExists ? getStepVersionValue(currentTypes[index + 1] || 'text', 0, 'text') : null;
+        const nextVerIdx = activeStepVersionMap[index + 1] || 0;
+        const nextType = nextStepExists ? getStepVersionValue(currentTypes[index + 1] || 'text', nextVerIdx, 'text').trim().toLowerCase() : null;
         if (newState && (nextType === 'none' || nextType === 'mark' || nextType === 'note')) {
             return prev;
         }
 
         currentLinked[index] = newState;
+        const currentSourcesRef = Array.isArray(updatedDailyContent[existingContentIndex].taskLinkedSources)
+            ? updatedDailyContent[existingContentIndex].taskLinkedSources
+            : [];
+        const padSpreadForLink = (targetIdx: number) => {
+            while (currentSpread.length <= targetIdx) {
+                const padIdx = currentSpread.length;
+                const padType = getStepVersionValue(currentTypes[padIdx] || 'text', activeStepVersionMap[padIdx] || 0, 'text').trim().toLowerCase();
+                const padHasIncoming =
+                    (padIdx > 0 && Boolean(currentLinked[padIdx - 1])) ||
+                    (Array.isArray(currentSourcesRef[padIdx]) && currentSourcesRef[padIdx].length > 0);
+                currentSpread.push(padType === 'tags' && padHasIncoming ? true : false);
+            }
+        };
         
         if (newState) {
             if (!nextStepExists) {
@@ -2113,7 +2154,7 @@ const EditSprint: React.FC = () => {
                 currentTypes.push('poll');
                 currentOptions.push(JSON.stringify(['']));
             } else if (nextType === 'tags') {
-                while (currentSpread.length <= index + 1) currentSpread.push(false);
+                padSpreadForLink(index + 1);
                 currentSpread[index + 1] = true;
             } else if (nextType === 'poll') {
                 while (currentOptions.length <= index + 1) currentOptions.push('[]');
@@ -2174,8 +2215,15 @@ const EditSprint: React.FC = () => {
         let currentSpread = Array.isArray(updatedDailyContent[existingContentIndex].taskSpread)
             ? [...(updatedDailyContent[existingContentIndex].taskSpread || [])]
             : [];
-        if (targetType === 'tags') {
-            while (currentSpread.length <= stepIndex) currentSpread.push(false);
+        if (targetType.trim().toLowerCase() === 'tags') {
+            while (currentSpread.length <= stepIndex) {
+                const padIdx = currentSpread.length;
+                const padType = getStepVersionValue(currentTypes[padIdx] || 'text', activeStepVersionMap[padIdx] || 0, 'text').trim().toLowerCase();
+                const padHasIncoming =
+                    (padIdx > 0 && Boolean(updatedDailyContent[existingContentIndex].taskLinkedToNext?.[padIdx - 1])) ||
+                    (Array.isArray(currentSources[padIdx]) && currentSources[padIdx].length > 0);
+                currentSpread.push(padType === 'tags' && padHasIncoming ? true : false);
+            }
             const hasPrevLink = stepIndex > 0 && Boolean(updatedDailyContent[existingContentIndex].taskLinkedToNext?.[stepIndex - 1]);
             currentSpread[stepIndex] = sourcesForStep.length > 0 || hasPrevLink;
         }
@@ -2224,7 +2272,15 @@ const EditSprint: React.FC = () => {
             ? [...(updatedDailyContent[existingContentIndex].taskSpread || [])]
             : [];
         const hasPrevLink = stepIndex > 0 && Boolean(updatedDailyContent[existingContentIndex].taskLinkedToNext?.[stepIndex - 1]);
-        if (!hasPrevLink && currentSpread.length > stepIndex) {
+        if (!hasPrevLink) {
+            while (currentSpread.length <= stepIndex) {
+                const padIdx = currentSpread.length;
+                const padType = getStepVersionValue(updatedDailyContent[existingContentIndex].taskInputTypes?.[padIdx] || 'text', activeStepVersionMap[padIdx] || 0, 'text').trim().toLowerCase();
+                const padHasIncoming =
+                    (padIdx > 0 && Boolean(updatedDailyContent[existingContentIndex].taskLinkedToNext?.[padIdx - 1])) ||
+                    (Array.isArray(currentSources[padIdx]) && currentSources[padIdx].length > 0);
+                currentSpread.push(padType === 'tags' && padHasIncoming ? true : false);
+            }
             currentSpread[stepIndex] = false;
         }
 
@@ -2449,19 +2505,27 @@ const EditSprint: React.FC = () => {
         if (existingContentIndex < 0) return prev;
         
         let updatedDailyContent = [...prev.dailyContent];
-        let currentSpread = Array.isArray(updatedDailyContent[existingContentIndex].taskSpread)
-            ? [...(updatedDailyContent[existingContentIndex].taskSpread || [])]
+        const dc = updatedDailyContent[existingContentIndex];
+        let currentSpread: any[] = Array.isArray(dc.taskSpread)
+            ? [...dc.taskSpread]
             : [];
         
         while (currentSpread.length <= index) {
             const padIdx = currentSpread.length;
-            const padType = getStepVersionValue(updatedDailyContent[existingContentIndex].taskInputTypes?.[padIdx] || 'text', activeStepVersionMap[padIdx] || 0, 'text');
-            currentSpread.push(padIdx === index && padType === 'tags' ? true : false);
+            const padType = getStepVersionValue(dc.taskInputTypes?.[padIdx] || 'text', activeStepVersionMap[padIdx] || 0, 'text').trim().toLowerCase();
+            const padHasIncoming =
+                (padIdx > 0 && Boolean(dc.taskLinkedToNext?.[padIdx - 1])) ||
+                (Array.isArray(dc.taskLinkedSources?.[padIdx]) && dc.taskLinkedSources[padIdx].length > 0);
+            currentSpread.push(padType === 'tags' && padHasIncoming ? true : false);
         }
-        currentSpread[index] = !currentSpread[index];
+        const targetType = getStepVersionValue(dc.taskInputTypes?.[index] || 'text', activeStepVersionMap[index] || 0, 'text').trim().toLowerCase();
+        const currentIsOn = targetType === 'tags'
+            ? currentSpread[index] !== false
+            : currentSpread[index] === true;
+        currentSpread[index] = !currentIsOn;
         
         updatedDailyContent[existingContentIndex] = {
-            ...updatedDailyContent[existingContentIndex],
+            ...dc,
             taskSpread: currentSpread
         };
         return { ...prev, dailyContent: updatedDailyContent };
@@ -5834,7 +5898,7 @@ const EditSprint: React.FC = () => {
 
                                                     {/* Specific Input Type buttons (Multi Text, Fill, Spread) */}
                                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                                        {(!currentContent.taskInputTypes?.[index] || currentContent.taskInputTypes[index] === 'text') && (
+                                                        {(!activeInputType || activeInputType === 'text') && (
                                                             <button 
                                                                 type="button"
                                                                 onClick={() => {
@@ -5863,7 +5927,7 @@ const EditSprint: React.FC = () => {
                                                                 )}
                                                             </button>
                                                         )}
-                                                        {(!currentContent.taskInputTypes?.[index] || currentContent.taskInputTypes[index] === 'text') && (!currentContent.taskMultiTextLabels?.[index] || currentContent.taskMultiTextLabels[index].filter((l: any) => l && String(l).trim()).length === 0) && (
+                                                        {(!activeInputType || activeInputType === 'text') && (!currentContent.taskMultiTextLabels?.[index] || currentContent.taskMultiTextLabels[index].filter((l: any) => l && String(l).trim()).length === 0) && (
                                                             <button 
                                                                 type="button"
                                                                 onClick={() => {
@@ -5895,7 +5959,7 @@ const EditSprint: React.FC = () => {
                                                         {(!activeInputType || activeInputType === 'text' || activeInputType === 'tags') && isLinkedFromPrevious && (() => {
                                                             const isSpreadOn = activeInputType === 'tags'
                                                                 ? currentContent.taskSpread?.[index] !== false
-                                                                : Boolean(currentContent.taskSpread?.[index]);
+                                                                : currentContent.taskSpread?.[index] === true;
                                                             return (
                                                                 <button 
                                                                     type="button" 
